@@ -14,7 +14,6 @@ import com.snow.core.SceneConfig;
 import com.snow.core.SnowfallField;
 import com.snow.core.TerrainField;
 import com.snow.core.TreeShape;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
@@ -24,10 +23,8 @@ import org.joml.Matrix4f;
  *
  * <p>Design: the whole scene is projected on the CPU into the GUI's existing
  * orthographic space and drawn back-to-front (painter's algorithm). The
- * projection matrix and depth test are never changed; the only state this
- * renderer touches (blend, cull, depth mask, shader color) is re-established in
- * a finally block to exactly what the vanilla panorama leaves behind, so the
- * logo and buttons that render right after see the same state they always do.</p>
+ * projection matrix and depth test are never changed; {@link SnowMenuBackground}
+ * owns the small state contract around it.</p>
  */
 public final class SnowSceneRenderer {
     private static final ResourceLocation SNOWFLAKE =
@@ -64,35 +61,16 @@ public final class SnowSceneRenderer {
         this.ringZ = buildRings();
     }
 
-    public void render(float deltaSeconds) {
+    public void render(float deltaSeconds, int width, int height) {
         this.time += deltaSeconds;
         this.camera.update((float) this.time);
         float windX = (float) (Math.sin(this.time * 0.13) * 0.6 + Math.sin(this.time * 0.37) * 0.2);
         float windZ = (float) (Math.cos(this.time * 0.09) * 0.15);
         this.snowfall.update(deltaSeconds, windX, windZ, (float) this.time);
 
-        Minecraft minecraft = Minecraft.getInstance();
-        int width = minecraft.getWindow().getGuiScaledWidth();
-        int height = minecraft.getWindow().getGuiScaledHeight();
         float focal = Projection.focalLength(SceneConfig.FOV_DEG, height);
-
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableCull();
-        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        try {
-            this.drawWorld(width, height, focal);
-            this.drawSnow(width, height, focal);
-        } finally {
-            // Re-establish exactly the state the vanilla panorama leaves behind
-            // (verified from 1.20.1 CubeMap.render): culling on, depth writes off,
-            // depth test on, blending on, shader color white. TitleScreen itself
-            // calls enableBlend() right after the panorama, so leaving it on matches.
-            RenderSystem.enableCull();
-            RenderSystem.depthMask(false);
-            RenderSystem.enableDepthTest();
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        }
+        this.drawWorld(width, height, focal);
+        this.drawSnow(width, height, focal);
     }
 
     // ------------------------------------------------------------------ world
