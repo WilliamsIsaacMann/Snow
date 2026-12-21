@@ -24,6 +24,8 @@ def main():
     parser.add_argument("frames_dir")
     parser.add_argument("--start", type=int, required=True, help="first frame, 1-based")
     parser.add_argument("--length", type=int, required=True, help="segment length in frames")
+    parser.add_argument("--mode", choices=("match", "pingpong"), default="match",
+                        help="match: crossfade a matched pair; pingpong: play forward then backward (always seamless)")
     parser.add_argument("--crossfade", type=int, default=12)
     parser.add_argument("--fps", type=int, default=20)
     parser.add_argument("--quality", type=int, default=85)
@@ -40,8 +42,13 @@ def main():
 
     segment = [Image.open(f).convert("RGB") for f in files[args.start - 1:end]]
     width, height = segment[0].size
-    loop_length = args.length - args.crossfade
-    fade_start = loop_length - args.crossfade
+    if args.mode == "pingpong":
+        segment = segment + segment[-2:0:-1]
+        loop_length = len(segment)
+        fade_start = loop_length
+    else:
+        loop_length = args.length - args.crossfade
+        fade_start = loop_length - args.crossfade
 
     resources = os.path.join(args.variant, "src", "main", "resources")
     out_dir = os.path.join(resources, "assets", "snow", "textures", "gui", "menu")

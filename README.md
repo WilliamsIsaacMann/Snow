@@ -22,9 +22,14 @@ from a 1.12.2 recording made with ViewRecorder. The loop was picked for its
 seam and crossfaded:
 
 ```bash
-python3 tools/build_menu_loop.py <frames dir> --start 214 --length 105 \
-    --crossfade 12 --fps 20 --quality 85 --variant 1.20.1-forge
+python3 tools/build_menu_loop.py <frames dir> --mode pingpong --start 20 \
+    --length 60 --fps 20 --quality 85 --variant 1.20.1-forge
 ```
+
+`--mode pingpong` plays the segment forward and then backward, so the loop is
+seamless by construction (the wrap is a single ordinary frame step). `--mode
+match` crossfades a matched pair instead, but the seam then depends on how
+well the footage returns to its start.
 
 ## Layout
 
