@@ -1,0 +1,31 @@
+# Snow
+
+A quiet Minecraft mood mod built to invoke sadness. Snow does not add content;
+it changes how the game feels around you.
+
+## First feature: a snowy home screen
+
+The main menu's panorama is replaced by a real-time winter scene: white
+undulating terrain, a lone leafless tree in the fog, and heavy falling snow,
+with a slow camera sway instead of the vanilla spin. The vanilla logo, splash
+text and buttons stay exactly as they are.
+
+The scene is not an image or a video: it is generated geometry, projected on the
+CPU into the GUI and drawn back-to-front each frame. No OpenGL projection,
+depth or culling state is modified, so nothing can leak into the rest of the
+menu.
+
+## Layout
+
+- `1.20.1-forge/` - the Forge 1.20.1 variant (ForgeGradle 6.0.54, Forge 47.4.20,
+  official mappings, Gradle 8.14.5, Java 17, MixinGradle 0.7.38).
+- `.github/workflows/build.yml` - CI builds the variant on GitHub Actions.
+
+## Building
+
+All builds run on GitHub Actions, never locally. Push to the repository and
+download the jar from the workflow artifacts.
+
+## License
+
+MIT

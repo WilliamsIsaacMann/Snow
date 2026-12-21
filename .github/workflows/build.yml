@@ -1,0 +1,63 @@
+name: Snow - build
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: 1.20.1-forge, java: '17', gradle: '8.14.5', artifact: snow-1.20.1-forge }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+          gradle-version: ${{ matrix.gradle }}
+      - name: Prefer the non-rate-limited Maven Central mirror
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/init.gradle" <<'INIT'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+          if (org.gradle.util.GradleVersion.current() >= org.gradle.util.GradleVersion.version('6.0')) {
+              beforeSettings { settings ->
+                  settings.pluginManagement.repositories.maven { name = 'MavenCentralMirror'; url = mirror }
+              }
+          }
+          allprojects { p ->
+              p.buildscript.repositories.maven { name = 'MavenCentralMirror'; url = mirror }
+              p.repositories.maven { name = 'MavenCentralMirror'; url = mirror }
+          }
+          INIT
+      - name: Build ${{ matrix.variant }}
+        working-directory: ${{ matrix.variant }}
+        run: ./gradlew clean build --no-daemon --stacktrace
+      - name: Verify jar
+        run: |
+          ls -la "${{ matrix.variant }}/build/libs"
+          test -s "${{ matrix.variant }}/build/libs/${{ matrix.artifact }}-1.0.0.jar"
+      - name: Verify mixin config is packaged
+        run: |
+          unzip -l "${{ matrix.variant }}/build/libs/${{ matrix.artifact }}-1.0.0.jar" | grep -E "snow\.mixins\.json|snow\.refmap\.json"
+          unzip -p "${{ matrix.variant }}/build/libs/${{ matrix.artifact }}-1.0.0.jar" META-INF/MANIFEST.MF | grep -i "MixinConfigs"
+      - name: Verify JUnit tests ran
+        run: |
+          test -d "${{ matrix.variant }}/build/test-results/test"
+          grep -q '<testsuite' "${{ matrix.variant }}"/build/test-results/test/*.xml
+          grep -h '<testsuite' "${{ matrix.variant }}"/build/test-results/test/*.xml | head -5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snow-build-${{ matrix.variant }}
+          path: ${{ matrix.variant }}/build/libs/*.jar
+          if-no-files-found: warn
