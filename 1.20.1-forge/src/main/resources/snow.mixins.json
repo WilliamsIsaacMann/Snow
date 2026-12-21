@@ -4,6 +4,7 @@
   "compatibilityLevel": "JAVA_17",
   "mixins": [],
   "client": [
+    "MusicManagerMixin",
     "TitleScreenMixin"
   ],
   "minVersion": "0.8",

@@ -87,7 +87,11 @@ public final class FootageMenu {
         }
         manifestChecked = true;
         try {
-            Resource resource = Minecraft.getInstance().getResourceManager().getResource(MANIFEST);
+            Resource resource = Minecraft.getInstance().getResourceManager()
+                    .getResource(MANIFEST).orElse(null);
+            if (resource == null) {
+                return false;
+            }
             try (InputStreamReader reader =
                          new InputStreamReader(resource.open(), StandardCharsets.UTF_8)) {
                 manifest = new Gson().fromJson(reader, MenuManifest.class);

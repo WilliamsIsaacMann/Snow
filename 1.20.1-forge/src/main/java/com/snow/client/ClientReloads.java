@@ -1,6 +1,7 @@
 package com.snow.client;
 
 import com.snow.Constants;
+import net.minecraft.util.Unit;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -18,8 +19,7 @@ public final class ClientReloads {
     public static void onRegisterReloadListeners(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener(
                 (barrier, resourceManager, prepareProfiler, reloadProfiler, backgroundExecutor,
-                 gameExecutor) -> barrier.wait(backgroundExecutor, gameExecutor)
-                        .thenRun(FootageMenu::invalidate));
+                 gameExecutor) -> barrier.wait(Unit.INSTANCE).thenRun(FootageMenu::invalidate));
     }
 
     private ClientReloads() {
