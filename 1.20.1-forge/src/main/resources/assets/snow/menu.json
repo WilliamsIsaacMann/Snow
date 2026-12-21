@@ -1,8 +1,8 @@
 {
-  "fps": 12,
-  "frameCount": 0,
-  "width": 1280,
-  "height": 720,
+  "fps": 20,
+  "frameCount": 93,
+  "width": 854,
+  "height": 480,
   "prefix": "textures/gui/menu/frame_",
   "digits": 4,
   "extension": ".jpg"

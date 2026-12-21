@@ -15,11 +15,23 @@ CPU into the GUI and drawn back-to-front each frame. No OpenGL projection,
 depth or culling state is modified, so nothing can leak into the rest of the
 menu.
 
+## Installed footage
+
+The home screen currently plays a 93-frame loop (4.65 s, 20 fps, 854x480) cut
+from a 1.12.2 recording made with ViewRecorder. The loop was picked for its
+seam and crossfaded:
+
+```bash
+python3 tools/build_menu_loop.py <frames dir> --start 214 --length 105 \
+    --crossfade 12 --fps 20 --quality 85 --variant 1.20.1-forge
+```
+
 ## Layout
 
 - `1.20.1-forge/` - the Forge 1.20.1 variant (ForgeGradle 6.0.54, Forge 47.4.20,
   official mappings, Gradle 8.14.5, Java 17, MixinGradle 0.7.38).
 - `.github/workflows/build.yml` - CI builds the variant on GitHub Actions.
+- `tools/build_menu_loop.py` - turns ViewRecorder frames into a seamless menu loop.
 
 ## Building
 
