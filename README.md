@@ -17,17 +17,19 @@ menu.
 
 ## Installed footage
 
-The home screen plays a raw, unmodified 63-frame loop (3.15 s, 20 fps, 854x480):
-original frames 9-71 of the ViewRecorder recording `recording-20261222-091232`,
+The home screen plays a raw, unmodified 191-frame loop (3.18 s, 60 fps, 854x480):
+original frames 589-779 of the ViewRecorder recording `recording-20261222-102904`,
 copied byte for byte - no crossfade, no reverse, no re-encode. The pair was
 ranked by `tools/find_loop_pair.py` (multi-stream seam scoring adapted from
-looplab / bbc video-loop-finder): frame 72 is one of the closest matches to
-frame 9 - ~82% of pixels within +/-8, ~12% exactly identical.
+looplab / bbc video-loop-finder): frame 780 is the closest match to frame 589 -
+~82.5% of pixels within +/-8, ~10.6% exactly identical. At 60 fps even adjacent
+frames match only ~37.6% exactly (rain + JPEG), so a 99% exact loop does not
+exist in this footage; this is the best-ranked pair.
 
 ```bash
-python3 tools/find_loop_pair.py <frames dir> --min-loop 1 --max-loop 25
-python3 tools/build_menu_loop.py <frames dir> --mode raw --start 9 \
-    --length 63 --fps 20 --variant 1.20.1-forge
+python3 tools/find_loop_pair.py <frames dir> --fps 60 --min-loop 1 --max-loop 15
+python3 tools/build_menu_loop.py <frames dir> --mode raw --start 589 \
+    --length 191 --fps 60 --variant 1.20.1-forge
 ```
 
 Modes: `raw` copies the segment unchanged, `match` crossfades a matched pair,

@@ -1,6 +1,6 @@
 {
-  "fps": 20,
-  "frameCount": 63,
+  "fps": 60,
+  "frameCount": 191,
   "width": 854,
   "height": 480,
   "prefix": "textures/gui/menu/frame_",

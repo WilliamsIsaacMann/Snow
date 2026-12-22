@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Intelligent loop detection for recorded frame sequences.
 
-Instead of a single binary rule, every candidate (start, end) pair is scored
-like recent loop-finding projects do:
+Every candidate (start, end) pair is scored like recent loop-finding projects
+do, instead of a single binary rule:
 
 - position  - RGB distance of the frames, weighted toward pixels that actually
               change over time (moving regions outvote static background).
@@ -60,11 +60,11 @@ def load_proxies(files, use_cache=True):
     gray = np.empty((len(files), GRAY_SIZE[1], GRAY_SIZE[0]), dtype=np.float32)
     rgb = np.empty((len(files), RGB_SIZE[1], RGB_SIZE[0], 3), dtype=np.float32)
     for k, f in enumerate(files):
-        full = np.asarray(Image.open(f).convert("RGB"))
-        gray[k] = np.asarray(Image.fromarray(luma(full)).resize(GRAY_SIZE, Image.BILINEAR),
-                            dtype=np.float32)
-        rgb[k] = np.asarray(Image.open(f).convert("RGB").resize(RGB_SIZE, Image.BILINEAR),
-                           dtype=np.float32)
+        image = Image.open(f).convert("RGB")
+        gray[k] = np.asarray(Image.fromarray(luma(np.asarray(image))).resize(
+            GRAY_SIZE, Image.BILINEAR), dtype=np.float32)
+        rgb[k] = np.asarray(image.resize(RGB_SIZE, Image.BILINEAR), dtype=np.float32)
+        image.close()
     if use_cache:
         os.makedirs(CACHE_DIR, exist_ok=True)
         np.savez(cache_path, gray=gray, rgb=rgb)
@@ -74,10 +74,9 @@ def load_proxies(files, use_cache=True):
 def squared_distances(vectors):
     """Full NxN matrix of squared Euclidean distances."""
     norms = (vectors ** 2).sum(axis=1)
-    dots = vectors @ vectors.T
-    dist = norms[:, None] + norms[None, :] - 2.0 * dots
+    dist = norms[:, None] + norms[None, :] - 2.0 * (vectors @ vectors.T)
     np.maximum(dist, 0.0, out=dist)
-    return dist
+    return dist.astype(np.float32)
 
 
 def adjacent_median(dist):
@@ -85,28 +84,24 @@ def adjacent_median(dist):
     return float(np.median(diagonal)) if diagonal.size else 1.0
 
 
-def banded_window_means(dist, min_len, max_len, window):
-    """For each (i, j) in the band: mean of dist along the seam diagonal +/- window."""
-    n = dist.shape[0]
-    best = {}
-    half = window
-    for offset in range(min_len, min(max_len, n - 1) + 1):
-        diagonal = np.diagonal(dist, offset=offset)  # length n-offset
-        if diagonal.size < 2 * half + 1:
-            break
-        padded = np.concatenate([np.full(half, diagonal[0]), diagonal, np.full(half, diagonal[-1])])
-        cumsum = np.concatenate([[0.0], np.cumsum(padded)])
-        box = (cumsum[2 * half + 1:] - cumsum[:-(2 * half + 1)]) / (2 * half + 1)
-        for k, value in enumerate(box):
-            best[(k, k + offset)] = value
-    return best
+def box_filter(signal, half):
+    padded = np.concatenate([np.full(half, signal[0]), signal, np.full(half, signal[-1])])
+    cumsum = np.concatenate([[0.0], np.cumsum(padded, dtype=np.float64)])
+    return (cumsum[2 * half + 1:] - cumsum[:-(2 * half + 1)]) / (2 * half + 1)
+
+
+def diagonal_view(matrix, offset):
+    """Writable view of matrix[i, i+offset] for every i."""
+    n = matrix.shape[0]
+    flat = matrix.reshape(-1)
+    return flat[offset:offset + (n - offset) * (n + 1):n + 1]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("frames_dir")
     parser.add_argument("--min-loop", type=float, default=1.0, help="shortest loop, seconds")
-    parser.add_argument("--max-loop", type=float, default=30.0, help="longest loop, seconds")
+    parser.add_argument("--max-loop", type=float, default=15.0, help="longest loop, seconds")
     parser.add_argument("--fps", type=float, default=20.0)
     parser.add_argument("--min-activity", type=float, default=0.7)
     parser.add_argument("--anchor-max", type=float, default=20.0)
@@ -121,83 +116,88 @@ def main():
                    + glob.glob(os.path.join(args.frames_dir, "*.png")))
     if not files:
         raise SystemExit("no frames in " + args.frames_dir)
-    n = len(files)
-    min_len = max(1, int(args.min_loop * args.fps))
-    max_len = min(n - 1, int(args.max_loop * args.fps))
-    print("%d frames, searching loops of %d..%d frames" % (n, min_len, max_len))
-
     if args.exact:
         run_exact(files, args)
         return
+
+    n = len(files)
+    min_len = max(1, int(args.min_loop * args.fps))
+    max_len = min(n - 1, int(args.max_loop * args.fps))
+    print("%d frames, searching loops of %d..%d frames (%.0f..%.0f s)"
+          % (n, min_len, max_len, min_len / args.fps, max_len / args.fps))
 
     gray, rgb = load_proxies(files)
     flat_gray = gray.reshape(n, -1)
     flat_rgb = rgb.reshape(n, -1)
 
-    # Variance weighting: pixels that change over time count more.
     variance = flat_rgb.var(axis=0)
     weights = np.sqrt(variance / (variance.mean() + 1.0e-6) + 1.0e-3)
     position_vectors = flat_rgb * weights
+    velocity_vectors = np.gradient(flat_gray, axis=0)
+    shape_vectors = flat_gray - flat_gray.mean(axis=1, keepdims=True)
+    shape_vectors = np.maximum(shape_vectors, 0.0)
+    shape_vectors /= (shape_vectors.sum(axis=1, keepdims=True) + 1.0e-6)
 
-    velocity = np.gradient(flat_gray, axis=0)
-    shape = flat_gray - flat_gray.mean(axis=1, keepdims=True)
-    shape = np.maximum(shape, 0.0)
-    shape /= (shape.sum(axis=1, keepdims=True) + 1.0e-6)
-
-    streams = {
-        "position": squared_distances(position_vectors) ** 0.5,
-        "velocity": squared_distances(velocity) ** 0.5,
-        "shape": squared_distances(shape) ** 0.5,
-    }
-    normalized = {}
-    for name, dist in streams.items():
+    total = np.zeros((n, n), dtype=np.float32)
+    for vectors in (position_vectors, velocity_vectors, shape_vectors):
+        dist = squared_distances(vectors)
+        np.sqrt(dist, out=dist)
         base = adjacent_median(dist)
-        normalized[name] = dist / (base if base > 1.0e-6 else 1.0)
+        dist /= base if base > 1.0e-6 else 1.0
+        for offset in range(min_len, max_len + 1):
+            diagonal = np.diagonal(dist, offset=offset)
+            if diagonal.size < 2 * SEAM_WINDOW + 1:
+                break
+            diagonal_view(total, offset)[:] += box_filter(diagonal, SEAM_WINDOW) / 3.0
+        del dist
 
-    seam = {name: banded_window_means(dist, min_len, max_len, SEAM_WINDOW)
-            for name, dist in normalized.items()}
-
-    # Activity: internal motion of the loop vs the median frame step.
-    adjacent_gray = np.diagonal(normalized["position"], offset=1)
-    median_step = float(np.median(adjacent_gray)) if adjacent_gray.size else 1.0
-    activity_prefix = np.concatenate([[0.0], np.cumsum(adjacent_gray)])
+    # Activity: internal motion of the loop vs the median frame step (gray proxy).
+    gray_steps = np.sqrt(((flat_gray[1:] - flat_gray[:-1]) ** 2).sum(axis=1))
+    median_gray_step = float(np.median(gray_steps)) or 1.0
+    activity_prefix = np.concatenate([[0.0], np.cumsum(gray_steps)])
 
     # Anchor: blurred background registration across the cut.
-    blurred = np.stack([np.asarray(Image.fromarray(g.astype(np.uint8)).resize((24, 14),
-                                                                             Image.BILINEAR),
-                                  dtype=np.float32) for g in gray])
-    blurred = blurred.reshape(n, -1)
-    blurred_dist = squared_distances(blurred) ** 0.5
-    blurred_step = adjacent_median(blurred_dist)
+    blurred = np.stack([np.asarray(Image.fromarray(g.astype(np.uint8)).resize((24, 14), Image.BILINEAR),
+                                  dtype=np.float32) for g in gray]).reshape(n, -1)
+    blurred_dist = squared_distances(blurred)
+    np.sqrt(blurred_dist, out=blurred_dist)
+    blurred_step = adjacent_median(blurred_dist) or 1.0
 
-    scored = []
-    for (i, j), pos in seam["position"].items():
-        vel = seam["velocity"][(i, j)]
-        sha = seam["shape"][(i, j)]
-        activity = (activity_prefix[j] - activity_prefix[i]) / max(1, j - i - 1)
-        if activity < args.min_activity * median_step:
-            continue
-        anchor = blurred_dist[i, j] / (blurred_step if blurred_step > 1.0e-6 else 1.0)
-        if args.anchor_max > 0 and anchor > args.anchor_max:
-            continue
-        score = (pos + vel + sha) / 3.0
-        scored.append({"start": i + 1, "end": j + 1, "length": j - i,
-                       "score": float(score), "position": float(pos), "velocity": float(vel),
-                       "shape": float(sha), "activity": float(activity / median_step),
-                       "anchor": float(anchor)})
+    valid = np.zeros_like(total, dtype=bool)
+    for offset in range(min_len, max_len + 1):
+        size = n - offset
+        if size < 2 * SEAM_WINDOW + 1:
+            break
+        activity = (activity_prefix[offset:] - activity_prefix[:-offset]) / max(1, offset - 1)
+        anchor = blurred_dist.diagonal(offset=offset) / blurred_step
+        ok = activity >= args.min_activity * median_gray_step
+        if args.anchor_max > 0:
+            ok &= anchor <= args.anchor_max
+        diagonal_view(valid, offset)[:] = ok
+    del blurred_dist
 
-    scored.sort(key=lambda c: c["score"])
-    if args.json:
-        print(json.dumps(scored[:args.top], indent=2))
-        return
-    print("%-6s %-6s %-8s %-7s %-7s %-7s %-6s %-8s %s"
-          % ("start", "end", "length", "score", "position", "velocity", "shape", "activity", "anchor"))
-    for c in scored[:args.top]:
-        print("%-6d %-6d %-8d %-7.2f %-7.2f %-7.2f %-7.2f %-6.2f %.2f"
-              % (c["start"], c["end"], c["length"], c["score"], c["position"],
-                 c["velocity"], c["shape"], c["activity"], c["anchor"]))
-    if not scored:
+    scores = np.where(valid, total, np.inf)
+    flat = scores.reshape(-1)
+    finite = np.isfinite(flat)
+    count = int(finite.sum())
+    print("candidates passing the gates: %d" % count)
+    if count == 0:
         print("no candidate passed the gates (relax --min-activity or --anchor-max)")
+        return
+    top = min(args.top, count)
+    indices = np.argpartition(np.where(finite, flat, np.inf), top - 1)[:top]
+    indices = indices[np.argsort(flat[indices])]
+    results = []
+    for index in indices:
+        i, j = divmod(int(index), n)
+        results.append({"start": i + 1, "end": j + 1, "length": j - i,
+                        "score": round(float(flat[index]), 4)})
+    if args.json:
+        print(json.dumps(results, indent=2))
+        return
+    print("%-6s %-6s %-8s %s" % ("start", "end", "length", "score"))
+    for r in results:
+        print("%-6d %-6d %-8d %.3f" % (r["start"], r["end"], r["length"], r["score"]))
 
 
 def run_exact(files, args):
@@ -226,7 +226,8 @@ def run_exact(files, args):
         if ratio < args.tolerance:
             recorded.append((ratio, i + 1, j + 1))
     if best:
-        print("closest pair: frames %d..%d, notMatching/matching = %.2f%%" % (best[1], best[2], best[0]))
+        print("closest pair: frames %d..%d, notMatching/matching = %.2f%%"
+              % (best[1], best[2], best[0]))
     print("recorded pairs below %.1f%%: %d" % (args.tolerance, len(recorded)))
     for (ratio, i, j) in sorted(recorded)[:20]:
         print("  %.3f%%  frames %d..%d (loop %d)" % (ratio, i, j, j - i))
