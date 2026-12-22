@@ -14,9 +14,14 @@ import com.snow.core.SceneConfig;
 import com.snow.core.SnowfallField;
 import com.snow.core.TerrainField;
 import com.snow.core.TreeShape;
+import com.snow.core.WorldMap;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Draws the snowy title-screen scene.
@@ -34,6 +39,10 @@ public final class SnowSceneRenderer {
     private static final float TREE_FOG_DENSITY = 0.018f;
     private static final int SKY_BANDS = 24;
     private static final int TERRAIN_COLUMNS = 22;
+    private static final float WORLD_CAMERA_HEIGHT = 6.0f;
+    private static final float WORLD_CAMERA_PITCH_DEG = -8.0f;
+    private static final float WORLD_MAX_DISTANCE = 110.0f;
+    private static final String WORLD_MAP_RESOURCE = "/assets/snow/menu-world.json";
 
     private static final float FOG_R = 0.881f;
     private static final float FOG_G = 0.898f;
@@ -52,6 +61,8 @@ public final class SnowSceneRenderer {
     private final float[] flakeScreenY = new float[SceneConfig.SNOWFLAKE_COUNT];
 
     private double time;
+    private WorldMap worldMap;
+    private boolean worldMapLoaded;
 
     public SnowSceneRenderer() {
         this.tree = TreeShape.grow(0x7A11L, SceneConfig.TREE_X,
@@ -63,7 +74,15 @@ public final class SnowSceneRenderer {
 
     public void render(float deltaSeconds, int width, int height) {
         this.time += deltaSeconds;
-        this.camera.update((float) this.time);
+        WorldMap map = this.worldMap();
+        if (map != null) {
+            int center = map.size() / 2;
+            float ground = map.has(center, center) ? map.heightAt(center, center) : 0.0f;
+            this.camera.update((float) this.time, ground + WORLD_CAMERA_HEIGHT,
+                    WORLD_CAMERA_PITCH_DEG);
+        } else {
+            this.camera.update((float) this.time);
+        }
         float windX = (float) (Math.sin(this.time * 0.13) * 0.6 + Math.sin(this.time * 0.37) * 0.2);
         float windZ = (float) (Math.cos(this.time * 0.09) * 0.15);
         this.snowfall.update(deltaSeconds, windX, windZ, (float) this.time);
@@ -83,20 +102,24 @@ public final class SnowSceneRenderer {
 
         this.drawSky(buffer, matrix, width, height);
 
-        boolean treeDrawn = false;
-        for (int i = this.ringZ.length - 1; i > 0; i--) {
-            float zNear = this.ringZ[i - 1];
-            float zFar = this.ringZ[i];
-            // Far-to-near traversal: once a whole ring is nearer than the tree,
-            // the tree must be painted BEFORE it so near terrain occludes it.
-            if (!treeDrawn && zFar <= SceneConfig.TREE_Z) {
-                this.drawTree(buffer, matrix, width, height, focal);
-                treeDrawn = true;
+        if (this.worldMap() != null) {
+            this.drawWorldMap(buffer, matrix, width, height, focal);
+        } else {
+            boolean treeDrawn = false;
+            for (int i = this.ringZ.length - 1; i > 0; i--) {
+                float zNear = this.ringZ[i - 1];
+                float zFar = this.ringZ[i];
+                // Far-to-near traversal: once a whole ring is nearer than the tree,
+                // the tree must be painted BEFORE it so near terrain occludes it.
+                if (!treeDrawn && zFar <= SceneConfig.TREE_Z) {
+                    this.drawTree(buffer, matrix, width, height, focal);
+                    treeDrawn = true;
+                }
+                this.drawTerrainRing(buffer, matrix, zNear, zFar, width, height, focal);
             }
-            this.drawTerrainRing(buffer, matrix, zNear, zFar, width, height, focal);
-        }
-        if (!treeDrawn) {
-            this.drawTree(buffer, matrix, width, height, focal);
+            if (!treeDrawn) {
+                this.drawTree(buffer, matrix, width, height, focal);
+            }
         }
 
         BufferUploader.drawWithShader(buffer.end());
@@ -120,6 +143,101 @@ public final class SnowSceneRenderer {
         float g = 0.80f + (0.93f - 0.80f) * t;
         float b = 0.83f + (0.94f - 0.83f) * t;
         return argb(r, g, b, 1.0f);
+    }
+
+    private WorldMap worldMap() {
+        if (!this.worldMapLoaded) {
+            this.worldMapLoaded = true;
+            try (InputStream stream = SnowSceneRenderer.class.getResourceAsStream(
+                    WORLD_MAP_RESOURCE)) {
+                if (stream != null) {
+                    this.worldMap = WorldMap.fromJson(
+                            new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            } catch (IOException | RuntimeException ignored) {
+                this.worldMap = null;
+            }
+        }
+        return this.worldMap;
+    }
+
+    /**
+     * Paints the extracted world map far-to-near: each column's top face plus a
+     * front wall down to the nearer, lower column. Small camera yaw keeps the
+     * row order a valid painter's order.
+     */
+    private void drawWorldMap(BufferBuilder buffer, Matrix4f matrix, int width, int height,
+                              float focal) {
+        WorldMap map = this.worldMap;
+        int size = map.size();
+        float half = size * 0.5f;
+        for (int z = size - 1; z >= 0; z--) {
+            for (int x = 0; x < size; x++) {
+                if (!map.has(x, z)) {
+                    continue;
+                }
+                float wx = x - half;
+                float wz = z - half;
+                if (wx * wx + wz * wz > WORLD_MAX_DISTANCE * WORLD_MAX_DISTANCE) {
+                    continue;
+                }
+                float h = map.heightAt(x, z);
+                int color = map.colorAt(x, z);
+                worldQuad(buffer, matrix, width, height, focal,
+                        wx, h, wz, wx + 1.0f, h, wz, wx + 1.0f, h, wz + 1.0f, wx, h, wz + 1.0f,
+                        color, 1.0f);
+                float hNear = map.has(x, z - 1) ? map.heightAt(x, z - 1) : h;
+                if (hNear < h) {
+                    worldQuad(buffer, matrix, width, height, focal,
+                            wx, h, wz, wx + 1.0f, h, wz, wx + 1.0f, hNear, wz, wx, hNear, wz,
+                            color, 0.72f);
+                }
+            }
+        }
+    }
+
+    private void worldQuad(BufferBuilder buffer, Matrix4f matrix, int width, int height,
+                           float focal, float x0, float y0, float z0,
+                           float x1, float y1, float z1, float x2, float y2, float z2,
+                           float x3, float y3, float z3, int color, float light) {
+        if (!Projection.project(x0, y0, z0, this.camera, focal, width, height, this.projected)) {
+            return;
+        }
+        float ax = this.projected[0];
+        float ay = this.projected[1];
+        float ad = this.projected[2];
+        if (!Projection.project(x1, y1, z1, this.camera, focal, width, height, this.projected)) {
+            return;
+        }
+        float bx = this.projected[0];
+        float by = this.projected[1];
+        float bd = this.projected[2];
+        if (!Projection.project(x2, y2, z2, this.camera, focal, width, height, this.projected)) {
+            return;
+        }
+        float cx = this.projected[0];
+        float cy = this.projected[1];
+        float cd = this.projected[2];
+        if (!Projection.project(x3, y3, z3, this.camera, focal, width, height, this.projected)) {
+            return;
+        }
+        float dx = this.projected[0];
+        float dy = this.projected[1];
+        float dd = this.projected[2];
+
+        float r = ((color >> 16) & 0xFF) / 255.0f * light;
+        float g = ((color >> 8) & 0xFF) / 255.0f * light;
+        float b = (color & 0xFF) / 255.0f * light;
+
+        vertex(buffer, matrix, ax, ay, worldColor(r, g, b, ad));
+        vertex(buffer, matrix, bx, by, worldColor(r, g, b, bd));
+        vertex(buffer, matrix, cx, cy, worldColor(r, g, b, cd));
+        vertex(buffer, matrix, dx, dy, worldColor(r, g, b, dd));
+    }
+
+    private static int worldColor(float r, float g, float b, float depth) {
+        float fog = 1.0f - (float) Math.exp(-depth * FOG_DENSITY);
+        return argb(mix(r, FOG_R, fog), mix(g, FOG_G, fog), mix(b, FOG_B, fog), 1.0f);
     }
 
     private void drawTerrainRing(BufferBuilder buffer, Matrix4f matrix, float zNear, float zFar,
