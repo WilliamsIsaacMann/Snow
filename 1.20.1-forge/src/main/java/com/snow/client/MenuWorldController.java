@@ -3,6 +3,7 @@ package com.snow.client;
 import com.snow.Constants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.event.TickEvent;
@@ -33,6 +34,7 @@ public final class MenuWorldController {
 
     private static State state = State.OFF;
     private static long loadingStartedAt;
+    private static ClientLevel menuLevel;
 
     @SubscribeEvent
     public static void onScreenInit(ScreenEvent.Init.Post event) {
@@ -47,14 +49,20 @@ public final class MenuWorldController {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
+        Minecraft minecraft = Minecraft.getInstance();
         if (state == State.LOADING) {
-            Minecraft minecraft = Minecraft.getInstance();
             if (minecraft.level != null && minecraft.screen == null && minecraft.player != null) {
+                menuLevel = minecraft.level;
+                minecraft.options.hideGui = true;
                 minecraft.setScreen(new TitleScreen());
                 state = State.ACTIVE;
             } else if (System.currentTimeMillis() - loadingStartedAt > LOAD_TIMEOUT_MILLIS) {
                 state = State.FAILED;
             }
+        } else if (state == State.ACTIVE && minecraft.level != menuLevel) {
+            // The user left the menu world (joined another world or quit): restore the HUD.
+            minecraft.options.hideGui = false;
+            state = State.FAILED;
         }
     }
 
