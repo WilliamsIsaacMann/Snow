@@ -39,7 +39,7 @@ public final class MenuWorldController {
         if (!(event.getScreen() instanceof TitleScreen) || state != State.OFF) {
             return;
         }
-        start();
+        start(event.getScreen());
     }
 
     @SubscribeEvent
@@ -63,7 +63,7 @@ public final class MenuWorldController {
         return state == State.ACTIVE;
     }
 
-    private static void start() {
+    private static void start(net.minecraft.client.gui.screens.Screen parent) {
         Minecraft minecraft = Minecraft.getInstance();
         Path worldPath = minecraft.gameDirectory.toPath().resolve("saves").resolve(WORLD_FOLDER);
         if (!Files.isDirectory(worldPath)) {
@@ -73,7 +73,7 @@ public final class MenuWorldController {
         state = State.LOADING;
         loadingStartedAt = System.currentTimeMillis();
         try {
-            minecraft.createWorldOpenFlows().openWorld(WORLD_FOLDER);
+            minecraft.createWorldOpenFlows().openWorld(parent, WORLD_FOLDER);
         } catch (RuntimeException failure) {
             state = State.FAILED;
         }
