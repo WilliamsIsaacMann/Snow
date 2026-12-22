@@ -55,10 +55,18 @@ jobs:
           test -d "${{ matrix.variant }}/build/test-results/test"
           grep -q '<testsuite' "${{ matrix.variant }}"/build/test-results/test/*.xml
           grep -h '<testsuite' "${{ matrix.variant }}"/build/test-results/test/*.xml | head -5
-      - name: Generate Minecraft sources (temporary)
+      - name: Dump relevant APIs (temporary)
         if: always()
-        working-directory: 1.20.1-forge
-        run: ./gradlew --no-daemon genSources || true
+        run: |
+          mkdir -p /tmp/api
+          for cls in net/minecraft/client/gui/screens/worldselection/WorldOpenFlows net/minecraft/client/Minecraft net/minecraft/client/multiplayer/ClientLevel net/minecraft/client/multiplayer/ClientPacketListener net/minecraft/client/renderer/LevelRenderer net/minecraft/world/level/storage/LevelStorageSource; do
+            find ~/.gradle -name '*.jar' | while read -r jar; do
+              if unzip -l "$jar" 2>/dev/null | grep -Eq "$cls\.class$"; then
+                unzip -oq "$jar" "$cls.class" -d /tmp/api
+              fi
+            done
+          done
+          javap -classpath /tmp/api net.minecraft.client.gui.screens.worldselection.WorldOpenFlows | grep -E "openWorld|loadLevel|createFreshLevel|public" | head -40
       - name: Dump Minecraft sources (temporary)
         if: always()
         run: |
