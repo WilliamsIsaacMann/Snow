@@ -58,6 +58,45 @@ class WorldMapTest {
     }
 
     @Test
+    void nightFollowsTheDayCycle() {
+        String day = "{\"size\": 1, \"dayTime\": 6000, \"columns\": [[[0, 1, 2, 3]]]}";
+        String night = "{\"size\": 1, \"dayTime\": 19000, \"columns\": [[[0, 1, 2, 3]]]}";
+        String wrapped = "{\"size\": 1, \"dayTime\": 43000, \"columns\": [[[0, 1, 2, 3]]]}";
+        assertFalse(WorldMap.fromJson(day).isNight());
+        assertTrue(WorldMap.fromJson(night).isNight());
+        assertTrue(WorldMap.fromJson(wrapped).isNight(), "43000 % 24000 = 19000");
+    }
+
+    @Test
+    void playerStanceIsExposed() {
+        String json = "{\"size\": 1, \"playerY\": 64.9, \"yaw\": 43.4, \"pitch\": -8.8,"
+                + " \"raining\": true, \"columns\": [[[0, 1, 2, 3]]]}";
+        WorldMap map = WorldMap.fromJson(json);
+        assertEquals(64.9f, map.playerY(), 1.0e-4f);
+        assertEquals(43.4f, map.yawDegrees(), 1.0e-4f);
+        assertEquals(-8.8f, map.pitchDegrees(), 1.0e-4f);
+        assertTrue(map.raining());
+    }
+
+    @Test
+    void painterOrderStartsFarFromTheCenter() {
+        WorldMap map = WorldMap.fromJson(SAMPLE);
+        int[] order = map.farToNearOrder();
+        assertEquals(9, order.length);
+        int center = 1;
+        int firstX = order[0] % 3;
+        int firstZ = order[0] / 3;
+        int firstDistance = (firstX - center) * (firstX - center)
+                + (firstZ - center) * (firstZ - center);
+        int lastX = order[8] % 3;
+        int lastZ = order[8] / 3;
+        int lastDistance = (lastX - center) * (lastX - center)
+                + (lastZ - center) * (lastZ - center);
+        assertTrue(firstDistance >= lastDistance);
+        assertEquals(0, lastDistance, "the center cell is painted last");
+    }
+
+    @Test
     void rejectsGarbage() {
         assertThrows(IllegalArgumentException.class, () -> WorldMap.fromJson("{}"));
         assertThrows(IllegalArgumentException.class, () -> WorldMap.fromJson("not json"));

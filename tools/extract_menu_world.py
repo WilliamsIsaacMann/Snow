@@ -136,13 +136,16 @@ def main():
     parser.add_argument('--variant', default='1.20.1-forge')
     args = parser.parse_args()
 
-    center_x, center_z = args.center_x, args.center_z
-    if center_x is None or center_z is None:
-        with gzip.open(os.path.join(args.world_dir, 'level.dat')) as f:
-            level_data = read_nbt(f.read())['Data']
-        center_x = level_data.get('SpawnX', 0) if center_x is None else center_x
-        center_z = level_data.get('SpawnZ', 0) if center_z is None else center_z
-        print('using spawn %d, %d' % (center_x, center_z))
+    with gzip.open(os.path.join(args.world_dir, 'level.dat')) as f:
+        level_data = read_nbt(f.read())['Data']
+    player = level_data.get('Player', {})
+    position = player.get('Pos', [0.0, 0.0, 0.0])
+    rotation = player.get('Rotation', [0.0, 0.0])
+    center_x = int(position[0]) if args.center_x is None else args.center_x
+    center_z = int(position[2]) if args.center_z is None else args.center_z
+    print('player at %.1f, %.1f, %.1f  yaw %.1f pitch %.1f  dayTime %s raining %s'
+          % (position[0], position[1], position[2], rotation[0], rotation[1],
+             level_data.get('DayTime'), level_data.get('raining')))
 
     half = args.size // 2
     min_x, max_x = center_x - half, center_x + half
@@ -211,6 +214,11 @@ def main():
         'size': args.size,
         'minHeight': min_height,
         'maxHeight': max_height,
+        'playerY': position[1],
+        'yaw': rotation[0],
+        'pitch': rotation[1],
+        'dayTime': level_data.get('DayTime', 0),
+        'raining': bool(level_data.get('raining', 0)),
         'columns': columns,
     }
     output = os.path.join(args.variant, 'src', 'main', 'resources', 'assets', 'snow',

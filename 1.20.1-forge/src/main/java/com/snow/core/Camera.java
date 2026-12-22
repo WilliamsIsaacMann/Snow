@@ -13,15 +13,18 @@ public final class Camera {
 
     /** Advances the camera to the given scene time with the default framing. */
     public void update(float timeSeconds) {
-        update(timeSeconds, SceneConfig.CAMERA_HEIGHT, SceneConfig.CAMERA_PITCH_DEG);
+        update(timeSeconds, SceneConfig.CAMERA_HEIGHT, SceneConfig.CAMERA_PITCH_DEG, 0.0f);
     }
 
-    /** Advances the camera with an explicit eye height and pitch (world-map view). */
-    public void update(float timeSeconds, float eyeHeight, float pitchDegrees) {
+    /**
+     * Advances the camera with an explicit eye height, pitch and base yaw
+     * (the world-map view uses the recorded player's stance).
+     */
+    public void update(float timeSeconds, float eyeHeight, float pitchDegrees, float yawDegrees) {
         this.x = 0.0f;
         this.y = eyeHeight + (float) Math.sin(timeSeconds * 0.11f) * 0.03f;
         this.z = 0.0f;
-        this.yaw = (float) Math.toRadians(Math.sin(timeSeconds * 0.05f) * 2.2f);
+        this.yaw = (float) Math.toRadians(yawDegrees + Math.sin(timeSeconds * 0.05f) * 2.2f);
         this.pitch = (float) Math.toRadians(pitchDegrees
                 + Math.sin(timeSeconds * 0.07f) * 0.6f);
     }
