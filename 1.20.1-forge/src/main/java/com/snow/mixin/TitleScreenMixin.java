@@ -10,9 +10,11 @@ import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -32,6 +34,10 @@ import java.util.List;
  */
 @Mixin(TitleScreen.class)
 public abstract class TitleScreenMixin extends Screen {
+
+    @Shadow
+    @org.spongepowered.asm.mixin.Final
+    private java.util.List<NarratableEntry> narratables;
 
     protected TitleScreenMixin() {
         super(Component.empty());
