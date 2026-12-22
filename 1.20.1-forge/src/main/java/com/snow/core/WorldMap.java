@@ -56,7 +56,7 @@ public final class WorldMap {
         int[][] heights = new int[size][size];
         int[][] colors = new int[size][size];
         for (int z = 0; z < size; z++) {
-            int[][][] row = document.columns[z] == null ? new int[0][][] : document.columns[z];
+            int[][] row = document.columns[z] == null ? new int[0][] : document.columns[z];
             for (int x = 0; x < size; x++) {
                 int[] cell = x < row.length ? row[x] : null;
                 if (cell == null || cell.length < 4) {
