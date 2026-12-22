@@ -206,16 +206,20 @@ public final class SnowSceneRenderer {
             worldQuad(buffer, matrix, width, height, focal,
                     wx, h, wz, wx + 1.0f, h, wz, wx + 1.0f, h, wz + 1.0f, wx, h, wz + 1.0f,
                     color, light);
-            wall(buffer, map, x, z, -1, 0, viewX, viewZ, h, color, light, width, height, focal);
-            wall(buffer, map, x, z, 1, 0, viewX, viewZ, h, color, light, width, height, focal);
-            wall(buffer, map, x, z, 0, -1, viewX, viewZ, h, color, light, width, height, focal);
-            wall(buffer, map, x, z, 0, 1, viewX, viewZ, h, color, light, width, height, focal);
+            wall(buffer, matrix, map, x, z, -1, 0, viewX, viewZ, h, color, light,
+                    width, height, focal);
+            wall(buffer, matrix, map, x, z, 1, 0, viewX, viewZ, h, color, light,
+                    width, height, focal);
+            wall(buffer, matrix, map, x, z, 0, -1, viewX, viewZ, h, color, light,
+                    width, height, focal);
+            wall(buffer, matrix, map, x, z, 0, 1, viewX, viewZ, h, color, light,
+                    width, height, focal);
         }
     }
 
-    private void wall(BufferBuilder buffer, WorldMap map, int x, int z, int dx, int dz,
-                      float viewX, float viewZ, float h, int color, float light,
-                      int width, int height, float focal) {
+    private void wall(BufferBuilder buffer, Matrix4f matrix, WorldMap map, int x, int z,
+                      int dx, int dz, float viewX, float viewZ, float h, int color,
+                      float light, int width, int height, float focal) {
         if (dx * viewX + dz * viewZ <= 0.05f) {
             return;
         }
