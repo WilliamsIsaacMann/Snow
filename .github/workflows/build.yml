@@ -60,11 +60,12 @@ jobs:
         run: |
           mkdir -p dump
           find ~/.gradle -name '*.jar' | while read -r jar; do
-            if unzip -l "$jar" 2>/dev/null | grep -q 'net/minecraft/client/Minecraft.java'; then
+            if unzip -l "$jar" 2>/dev/null | grep -Eq ' (/)?net/minecraft/client/Minecraft\.java$'; then
               echo "extracting $jar"
-              unzip -oq "$jar" 'net/minecraft/*' -d dump/sources || true
+              unzip -oq "$jar" -d dump/"$(basename "$jar" .jar)" || true
             fi
           done
+          find ~/.gradle -name 'Minecraft.java' 2>/dev/null | head
           find dump -name 'Minecraft.java' | head
           du -sh dump
       - uses: actions/upload-artifact@v4
