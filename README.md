@@ -17,17 +17,17 @@ menu.
 
 ## Installed footage
 
-The home screen plays a raw, unmodified 126-frame loop (6.3 s, 20 fps, 854x480):
-original frames 599-724 of the ViewRecorder recording `recording-20261222-091232`,
-copied byte for byte - no crossfade, no reverse, no re-encode. Frame 725 is the
-closest match to frame 599 in that recording: about 81% of pixels within +/-8,
-87% within +/-12 (even adjacent frames only match ~87% within +/-8 because
-rain changes pixels every frame; the shortest best pair, frames 666-725, reaches
-82% but lasts only 3 s).
+The home screen plays a raw, unmodified 63-frame loop (3.15 s, 20 fps, 854x480):
+original frames 9-71 of the ViewRecorder recording `recording-20261222-091232`,
+copied byte for byte - no crossfade, no reverse, no re-encode. The pair was
+ranked by `tools/find_loop_pair.py` (multi-stream seam scoring adapted from
+looplab / bbc video-loop-finder): frame 72 is one of the closest matches to
+frame 9 - ~82% of pixels within +/-8, ~12% exactly identical.
 
 ```bash
-python3 tools/build_menu_loop.py <frames dir> --mode raw --start 599 \
-    --length 126 --fps 20 --variant 1.20.1-forge
+python3 tools/find_loop_pair.py <frames dir> --min-loop 1 --max-loop 25
+python3 tools/build_menu_loop.py <frames dir> --mode raw --start 9 \
+    --length 63 --fps 20 --variant 1.20.1-forge
 ```
 
 Modes: `raw` copies the segment unchanged, `match` crossfades a matched pair,
@@ -48,8 +48,8 @@ Base: `~/Library/Application Support/PrismLauncher/instances/`
   official mappings, Gradle 8.14.5, Java 17, MixinGradle 0.7.38).
 - `.github/workflows/build.yml` - CI builds the variant on GitHub Actions.
 - `tools/build_menu_loop.py` - turns ViewRecorder frames into a seamless menu loop.
-- `tools/find_loop_pair.py` - exhaustive exact-pixel start/end search (records a pair only when
-  notMatching/matching < 1%).
+- `tools/find_loop_pair.py` - intelligent loop search: position/velocity/shape seam streams over a
+  +/-5 frame window, activity and anchor gates, ranked output (`--exact` keeps the binary 1% rule).
 
 ## Building
 
