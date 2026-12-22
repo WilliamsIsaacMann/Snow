@@ -39,6 +39,7 @@ public final class MenuWorldController {
 
     private static State state = State.OFF;
     private static long loadingStartedAt;
+    private static long fadeStartedAt;
     private static ClientLevel menuLevel;
     private static MenuLoadingScreen loadingScreen;
 
@@ -53,7 +54,7 @@ public final class MenuWorldController {
     /** Keeps the vanilla world-loading progress screens from replacing ours. */
     @SubscribeEvent
     public static void onScreenOpening(ScreenEvent.Opening event) {
-        if (state != State.LOADING || loadingScreen == null) {
+        if ((state != State.LOADING && state != State.FADING) || loadingScreen == null) {
             return;
         }
         Screen target = event.getNewScreen();
@@ -71,19 +72,31 @@ public final class MenuWorldController {
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (state == State.LOADING) {
-            if (minecraft.level != null && minecraft.screen == null && minecraft.player != null) {
+            // The screen is NOT expected to be null here: the vanilla loading
+            // screens are suppressed, so nothing ever sets it back to null.
+            if (minecraft.level != null && minecraft.player != null) {
                 menuLevel = minecraft.level;
                 minecraft.options.hideGui = true;
                 if (loadingScreen != null) {
                     loadingScreen.worldReady();
-                    minecraft.setScreen(loadingScreen);
+                    if (minecraft.screen != loadingScreen) {
+                        minecraft.setScreen(loadingScreen);
+                    }
                 }
+                fadeStartedAt = System.currentTimeMillis();
                 state = State.FADING;
             } else if (System.currentTimeMillis() - loadingStartedAt > LOAD_TIMEOUT_MILLIS) {
                 state = State.FAILED;
+                minecraft.setScreen(new TitleScreen());
             }
-        } else if ((state == State.ACTIVE || state == State.FADING)
-                && minecraft.level != menuLevel) {
+        } else if (state == State.FADING) {
+            // Safety net: if something removed the fade screen, finish the transition.
+            if (minecraft.screen == null
+                    || System.currentTimeMillis() - fadeStartedAt > 10_000L) {
+                minecraft.setScreen(new TitleScreen());
+                state = State.ACTIVE;
+            }
+        } else if (state == State.ACTIVE && minecraft.level != menuLevel) {
             // The user left the menu world (joined another world or quit): restore the HUD.
             minecraft.options.hideGui = false;
             state = State.FAILED;
@@ -96,8 +109,8 @@ public final class MenuWorldController {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
+        state = State.ACTIVE;  // set first: the Opening hook must not cancel the title screen
         minecraft.setScreen(new TitleScreen());
-        state = State.ACTIVE;
     }
 
     /** True while the real world is the title-screen background. */
