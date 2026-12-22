@@ -1,9 +1,8 @@
 package com.snow.mixin;
 
 import com.snow.client.MenuWorldController;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.ImageButton;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -21,14 +20,17 @@ import java.util.List;
 /**
  * Replaces the vanilla title screen chrome with Snow's own look.
  *
- * <p>Render is cancelled at the head and redrawn: black while the menu world
- * loads (or nothing once it is behind the menu) plus the widget list - no logo,
- * splash, version block, Forge notice, copyright line or icon buttons. Every
- * vanilla/Forge button keeps its original place, size and action, but is drawn
- * as a transparent black box with white text instead of the vanilla texture.</p>
+ * <p>Render is cancelled at the head and redrawn: the world when it is behind
+ * the menu, else black - plus the widget list, and a black cover that hides
+ * everything until the menu world has settled, then fades out to reveal the
+ * rendered world and the buttons. No logo, splash, version block, Forge
+ * notice, copyright line or icon buttons. Buttons keep their original place,
+ * size and action; their look comes from {@link ButtonMixin}.</p>
  */
 @Mixin(TitleScreen.class)
 public abstract class TitleScreenMixin extends Screen {
+    private static final long FADE_MILLIS = 1500L;
+    private static long fadeStartedAt = -1L;
 
     protected TitleScreenMixin() {
         super(Component.empty());
@@ -52,22 +54,27 @@ public abstract class TitleScreenMixin extends Screen {
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void snow$renderCustom(GuiGraphics graphics, int mouseX, int mouseY,
                                    float partialTick, CallbackInfo callback) {
-        if (!MenuWorldController.menuWorldActive()) {
+        boolean worldActive = MenuWorldController.menuWorldActive();
+        if (!worldActive) {
             graphics.fill(0, 0, this.width, this.height, 0xFF000000);
         }
         for (GuiEventListener child : this.children()) {
-            if (child instanceof Button button) {
-                int alpha = button.isHoveredOrFocused() ? 0xB0 : 0x80;
-                graphics.fill(button.getX(), button.getY(),
-                        button.getX() + button.getWidth(), button.getY() + button.getHeight(),
-                        alpha << 24);
-                graphics.drawCenteredString(this.font, button.getMessage(),
-                        button.getX() + button.getWidth() / 2,
-                        button.getY() + (button.getHeight() - 8) / 2, 0xFFFFFF);
-            } else if (child instanceof AbstractWidget widget) {
-                widget.render(graphics, mouseX, mouseY, partialTick);
-            } else if (child instanceof Renderable renderable) {
+            if (child instanceof Renderable renderable) {
                 renderable.render(graphics, mouseX, mouseY, partialTick);
+            }
+        }
+        long now = Util.getMillis();
+        if (!MenuWorldController.menuWorldSettled()) {
+            fadeStartedAt = -1L;
+            graphics.fill(0, 0, this.width, this.height, 0xFF000000);
+        } else {
+            if (fadeStartedAt < 0L) {
+                fadeStartedAt = now;
+            }
+            float progress = Math.min(1.0f, (now - fadeStartedAt) / (float) FADE_MILLIS);
+            int coverAlpha = (int) ((1.0f - progress) * 255.0f);
+            if (coverAlpha > 0) {
+                graphics.fill(0, 0, this.width, this.height, coverAlpha << 24);
             }
         }
         callback.cancel();

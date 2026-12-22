@@ -88,6 +88,11 @@ public final class MenuWorldController {
         return state == State.ACTIVE;
     }
 
+    /** True once loading is over either way (the fade may start). */
+    public static boolean menuWorldSettled() {
+        return state == State.ACTIVE || state == State.FAILED;
+    }
+
     private static void start(Screen parent) {
         Minecraft minecraft = Minecraft.getInstance();
         Path worldPath = minecraft.gameDirectory.toPath().resolve("saves").resolve(WORLD_FOLDER);
