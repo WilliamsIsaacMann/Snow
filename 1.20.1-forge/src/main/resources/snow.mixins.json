@@ -6,6 +6,7 @@
   "client": [
     "ButtonMixin",
     "MusicManagerMixin",
+    "ScreenBackgroundMixin",
     "TitleScreenMixin"
   ],
   "minVersion": "0.8",

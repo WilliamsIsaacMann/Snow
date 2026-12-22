@@ -54,17 +54,20 @@ public abstract class TitleScreenMixin extends Screen {
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void snow$renderCustom(GuiGraphics graphics, int mouseX, int mouseY,
                                    float partialTick, CallbackInfo callback) {
-        boolean worldActive = MenuWorldController.menuWorldActive();
-        if (!worldActive) {
+        if (!MenuWorldController.menuWorldActive()) {
             graphics.fill(0, 0, this.width, this.height, 0xFF000000);
         }
-        for (GuiEventListener child : this.children()) {
-            if (child instanceof Renderable renderable) {
-                renderable.render(graphics, mouseX, mouseY, partialTick);
+        boolean settled = MenuWorldController.menuWorldSettled();
+        if (settled) {
+            // Nothing renders before the world is in: no buttons under the cover.
+            for (GuiEventListener child : this.children()) {
+                if (child instanceof Renderable renderable) {
+                    renderable.render(graphics, mouseX, mouseY, partialTick);
+                }
             }
         }
         long now = Util.getMillis();
-        if (!MenuWorldController.menuWorldSettled()) {
+        if (!settled) {
             fadeStartedAt = -1L;
             graphics.fill(0, 0, this.width, this.height, 0xFF000000);
         } else {
