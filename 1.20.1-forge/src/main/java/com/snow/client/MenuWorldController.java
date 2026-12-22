@@ -3,14 +3,12 @@ package com.snow.client;
 import com.snow.Constants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -75,10 +73,8 @@ public final class MenuWorldController {
         state = State.LOADING;
         loadingStartedAt = System.currentTimeMillis();
         try {
-            LevelStorageSource.LevelStorageAccess access =
-                    minecraft.getLevelSource().createAccess(WORLD_FOLDER);
-            minecraft.createWorldOpenFlows().openWorld(access);
-        } catch (IOException | RuntimeException failure) {
+            minecraft.createWorldOpenFlows().openWorld(WORLD_FOLDER);
+        } catch (RuntimeException failure) {
             state = State.FAILED;
         }
     }
