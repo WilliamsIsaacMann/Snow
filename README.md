@@ -17,17 +17,17 @@ menu.
 
 ## Installed footage
 
-The home screen plays a raw, unmodified 50-frame loop (2.5 s, 20 fps, 854x480):
-original frames 22-71 of the ViewRecorder recording, copied byte for byte - no
-crossfade, no reverse, no re-encode. It is the best forward-loop pair the
-footage contains: frame 72 is the closest match to frame 22 (about 82% of
-pixels within +/-8, 87% within +/-12, 89% within +/-16). Even two adjacent
-frames of this footage only match ~87% within +/-8 because rain changes pixels
-every frame, so an exact match needs footage with a near-identical repeat.
+The home screen plays a raw, unmodified 126-frame loop (6.3 s, 20 fps, 854x480):
+original frames 599-724 of the ViewRecorder recording `recording-20261222-091232`,
+copied byte for byte - no crossfade, no reverse, no re-encode. Frame 725 is the
+closest match to frame 599 in that recording: about 81% of pixels within +/-8,
+87% within +/-12 (even adjacent frames only match ~87% within +/-8 because
+rain changes pixels every frame; the shortest best pair, frames 666-725, reaches
+82% but lasts only 3 s).
 
 ```bash
-python3 tools/build_menu_loop.py <frames dir> --mode raw --start 22 \
-    --length 50 --fps 20 --variant 1.20.1-forge
+python3 tools/build_menu_loop.py <frames dir> --mode raw --start 599 \
+    --length 126 --fps 20 --variant 1.20.1-forge
 ```
 
 Modes: `raw` copies the segment unchanged, `match` crossfades a matched pair,
