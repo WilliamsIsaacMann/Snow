@@ -1,5 +1,6 @@
 package com.snow.mixin;
 
+import com.snow.client.MenuWorldController;
 import com.snow.client.SnowMenuBackground;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.renderer.PanoramaRenderer;
@@ -23,6 +24,9 @@ public abstract class TitleScreenMixin {
                     value = "INVOKE",
                     target = "Lnet/minecraft/client/renderer/PanoramaRenderer;render(FF)V"))
     private void snow$replacePanorama(PanoramaRenderer panorama, float partialTick, float fade) {
+        if (MenuWorldController.menuWorldActive()) {
+            return; // the real world is already rendered behind the menu
+        }
         SnowMenuBackground.render();
     }
 }
