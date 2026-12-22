@@ -17,19 +17,30 @@ menu.
 
 ## Installed footage
 
-The home screen currently plays a 93-frame loop (4.65 s, 20 fps, 854x480) cut
-from a 1.12.2 recording made with ViewRecorder. The loop was picked for its
-seam and crossfaded:
+The home screen plays a raw, unmodified 50-frame loop (2.5 s, 20 fps, 854x480):
+original frames 22-71 of the ViewRecorder recording, copied byte for byte - no
+crossfade, no reverse, no re-encode. It is the best forward-loop pair the
+footage contains: frame 72 is the closest match to frame 22 (about 82% of
+pixels within +/-8, 87% within +/-12, 89% within +/-16). Even two adjacent
+frames of this footage only match ~87% within +/-8 because rain changes pixels
+every frame, so an exact match needs footage with a near-identical repeat.
 
 ```bash
-python3 tools/build_menu_loop.py <frames dir> --mode pingpong --start 20 \
-    --length 60 --fps 20 --quality 85 --variant 1.20.1-forge
+python3 tools/build_menu_loop.py <frames dir> --mode raw --start 22 \
+    --length 50 --fps 20 --variant 1.20.1-forge
 ```
 
-`--mode pingpong` plays the segment forward and then backward, so the loop is
-seamless by construction (the wrap is a single ordinary frame step). `--mode
-match` crossfades a matched pair instead, but the seam then depends on how
-well the footage returns to its start.
+Modes: `raw` copies the segment unchanged, `match` crossfades a matched pair,
+`pingpong` plays forward then backward.
+
+## Installed jars
+
+Base: `~/Library/Application Support/PrismLauncher/instances/`
+
+| Instance | Jar |
+|---|---|
+| `1.20.1 forge` | `minecraft/mods/snow-1.20.1-forge-1.0.0.jar` (this mod) |
+| `1.12.2(4)` | `minecraft/mods/viewrecorder-1.12.2-forge-1.0.0.jar` (ViewRecorder, captures the footage) |
 
 ## Layout
 
