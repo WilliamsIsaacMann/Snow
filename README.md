@@ -15,22 +15,23 @@ CPU into the GUI and drawn back-to-front each frame. No OpenGL projection,
 depth or culling state is modified, so nothing can leak into the rest of the
 menu.
 
-## Home screen terrain
+## Home screen
 
-The home screen renders the user's real Minecraft world in real time: the
-terrain (height + colour per column) is extracted from a 1.12.2 Anvil world
-into `assets/snow/menu-world.json`, parsed by `core/WorldMap` and painted by
-`SnowSceneRenderer` with the same CPU projection as the procedural scene, so it
-can run forever without looping.
+The title screen shows the real Minecraft world: a copy of the world is opened
+in the background through the normal singleplayer loader (`saves/snow-menu-world`)
+and the title screen is put back on top, so the game's own renderer draws the
+real terrain, weather, time of day and trees at the saved player position -
+forever, with nothing to loop. The player stands where the save left him and
+the HUD is hidden.
 
-```bash
-python3 tools/extract_menu_world.py "<world dir>" --size 128 --variant 1.20.1-forge
-```
+One-time setup: open `snow-menu-world` once in Singleplayer so 1.20.1 upgrades
+the 1.12.2-format copy (the original world is never touched). After that the
+menu opens it automatically on every launch.
 
-The extractor reads the region files directly (1.12.2 numeric block ids), keeps
-the topmost block per column and tints snow cover with the block underneath. No
-Minecraft assets ship with the mod - only the extracted height/colour grid.
-When the JSON is absent the procedural winter scene is used instead.
+If the world is missing or fails to load, Snow falls back to a terrain map
+(height + colour per column, extracted from the same world by
+`tools/extract_menu_world.py`, parsed by `core/WorldMap`) drawn with the CPU
+projection, and finally to the procedural winter scene.
 
 ## Installed jars
 
