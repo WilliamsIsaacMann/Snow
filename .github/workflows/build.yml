@@ -55,6 +55,19 @@ jobs:
           test -d "${{ matrix.variant }}/build/test-results/test"
           grep -q '<testsuite' "${{ matrix.variant }}"/build/test-results/test/*.xml
           grep -h '<testsuite' "${{ matrix.variant }}"/build/test-results/test/*.xml | head -5
+      - name: Dump Minecraft sources (temporary)
+        if: always()
+        run: |
+          mkdir -p dump
+          find ~/.gradle -name '*sources*.jar' -print0 | xargs -0 -I{} sh -c 'unzip -oq "{}" -d dump/sources || true'
+          find dump -name 'Minecraft.java' -o -name 'ClientLevel.java' | head
+          du -sh dump
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mc-sources
+          path: dump
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
