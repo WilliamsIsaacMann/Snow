@@ -3,7 +3,7 @@ package com.snow.mixin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
@@ -17,8 +17,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Draws every vanilla button on the Snow screens as a transparent black box
  * with white text - brighter on hover and brightest while focused (clicked) -
  * instead of the vanilla button texture. Other screens keep vanilla buttons.
+ * Targets {@link AbstractButton} because 1.20.1 declares
+ * {@code renderWidget(GuiGraphics, int, int, float)} there, not in Button.
  */
-@Mixin(Button.class)
+@Mixin(AbstractButton.class)
 public abstract class ButtonMixin extends AbstractWidget {
 
     protected ButtonMixin(int x, int y, int width, int height, Component message) {
