@@ -2,6 +2,9 @@ package com.snow.client;
 
 import com.snow.Constants;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.ErrorScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraftforge.api.distmarker.Dist;
@@ -17,12 +20,14 @@ import java.nio.file.Path;
  * Loads a real Minecraft world behind the title screen.
  *
  * <p>The world copy lives in {@code saves/snow-menu-world}. Once the title screen
- * appears, the normal singleplayer open flow is started; when the game reaches the
- * in-game state the title screen is put back on top, so the real level renderer,
- * weather, time of day and terrain show behind the menu - forever, with no loop.
- * If the world is missing or fails to load, the controller reports FAILED and the
- * regular Snow scene stays in charge. Nothing here can crash the game: every
- * Minecraft call is guarded.</p>
+ * appears, the normal singleplayer open flow is started behind
+ * {@link MenuLoadingScreen}; the vanilla progress screens are suppressed so the
+ * user only sees the black loading screen with its title animation. When the
+ * world is in, the loading screen fades out over the rendered world and the title
+ * screen comes back on top - the real level renderer, weather, time of day and
+ * terrain show behind the menu forever, with no loop. If the world is missing or
+ * fails to load, the controller reports FAILED and the regular Snow scene stays
+ * in charge. Nothing here can crash the game: every Minecraft call is guarded.</p>
  */
 @Mod.EventBusSubscriber(modid = Constants.MODID, value = Dist.CLIENT,
         bus = Mod.EventBusSubscriber.Bus.FORGE)
@@ -30,11 +35,12 @@ public final class MenuWorldController {
     public static final String WORLD_FOLDER = "snow-menu-world";
     private static final long LOAD_TIMEOUT_MILLIS = 180_000L;
 
-    private enum State { OFF, LOADING, ACTIVE, FAILED }
+    private enum State { OFF, LOADING, FADING, ACTIVE, FAILED }
 
     private static State state = State.OFF;
     private static long loadingStartedAt;
     private static ClientLevel menuLevel;
+    private static MenuLoadingScreen loadingScreen;
 
     @SubscribeEvent
     public static void onScreenInit(ScreenEvent.Init.Post event) {
@@ -42,6 +48,20 @@ public final class MenuWorldController {
             return;
         }
         start(event.getScreen());
+    }
+
+    /** Keeps the vanilla world-loading progress screens from replacing ours. */
+    @SubscribeEvent
+    public static void onScreenOpening(ScreenEvent.Opening event) {
+        if (state != State.LOADING || loadingScreen == null) {
+            return;
+        }
+        Screen target = event.getNewScreen();
+        if (target == null || target == loadingScreen
+                || target instanceof ErrorScreen || target instanceof ConfirmScreen) {
+            return;
+        }
+        event.setCanceled(true);
     }
 
     @SubscribeEvent
@@ -54,24 +74,38 @@ public final class MenuWorldController {
             if (minecraft.level != null && minecraft.screen == null && minecraft.player != null) {
                 menuLevel = minecraft.level;
                 minecraft.options.hideGui = true;
-                minecraft.setScreen(new TitleScreen());
-                state = State.ACTIVE;
+                if (loadingScreen != null) {
+                    loadingScreen.worldReady();
+                    minecraft.setScreen(loadingScreen);
+                }
+                state = State.FADING;
             } else if (System.currentTimeMillis() - loadingStartedAt > LOAD_TIMEOUT_MILLIS) {
                 state = State.FAILED;
             }
-        } else if (state == State.ACTIVE && minecraft.level != menuLevel) {
+        } else if ((state == State.ACTIVE || state == State.FADING)
+                && minecraft.level != menuLevel) {
             // The user left the menu world (joined another world or quit): restore the HUD.
             minecraft.options.hideGui = false;
             state = State.FAILED;
         }
     }
 
-    /** True while the real world is the title-screen background. */
-    public static boolean menuWorldActive() {
-        return state == State.ACTIVE;
+    /** Called by the loading screen once its fade-out has finished. */
+    static void onFadeComplete() {
+        if (state != State.FADING) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.setScreen(new TitleScreen());
+        state = State.ACTIVE;
     }
 
-    private static void start(net.minecraft.client.gui.screens.Screen parent) {
+    /** True while the real world is the title-screen background. */
+    public static boolean menuWorldActive() {
+        return state == State.ACTIVE || state == State.FADING;
+    }
+
+    private static void start(Screen parent) {
         Minecraft minecraft = Minecraft.getInstance();
         Path worldPath = minecraft.gameDirectory.toPath().resolve("saves").resolve(WORLD_FOLDER);
         if (!Files.isDirectory(worldPath)) {
@@ -81,6 +115,8 @@ public final class MenuWorldController {
         state = State.LOADING;
         loadingStartedAt = System.currentTimeMillis();
         try {
+            loadingScreen = new MenuLoadingScreen();
+            minecraft.setScreen(loadingScreen);
             minecraft.createWorldOpenFlows().loadLevel(parent, WORLD_FOLDER);
         } catch (RuntimeException failure) {
             state = State.FAILED;
