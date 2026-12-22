@@ -48,6 +48,8 @@ Base: `~/Library/Application Support/PrismLauncher/instances/`
   official mappings, Gradle 8.14.5, Java 17, MixinGradle 0.7.38).
 - `.github/workflows/build.yml` - CI builds the variant on GitHub Actions.
 - `tools/build_menu_loop.py` - turns ViewRecorder frames into a seamless menu loop.
+- `tools/find_loop_pair.py` - exhaustive exact-pixel start/end search (records a pair only when
+  notMatching/matching < 1%).
 
 ## Building
 

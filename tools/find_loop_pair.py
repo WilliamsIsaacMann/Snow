@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
-"""Find start/end frame pairs that match almost exactly.
+"""Exhaustive start/end frame search, exactly as the user specified.
 
-The algorithm, as specified by the user:
+For every pair (start, end), start != end:
+  compare each pixel of the start frame with the pixel at the same place in
+  the end frame; count matching and not-matching pixels; a pair is recorded
+  when notMatching / matching < 1%.
 
-    for every start frame S, for every later end frame E:
-        compare each pixel of S with E at the same position
-        count matching and not-matching pixels
-        if not_matching / matching < accept (default 0.01):
-            record the pair
-
-Implementation notes (these never change which pairs are accepted):
-  - The scan compares frames in grayscale: RGB pixel equality implies grayscale
-    equality, so grayscale can only OVERestimate matching - a pair rejected in
-    grayscale cannot pass in RGB. Recorded candidates are verified in RGB.
-  - A 1/64 subsample prefilter rejects pairs whose mismatch rate is clearly far
-    above the threshold before the full comparison.
+The full check is ~276k pairs x 410k pixels for a minute of footage, so a
+sampled-pixel prefilter rejects hopeless pairs first (a pair matching at 1%
+overall must match on almost all sampled pixels too); every survivor is then
+verified exactly on the complete frame.
 
 Usage:
-    python3 tools/find_loop_pair.py <frames dir> [--accept 0.01]
+    python3 tools/find_loop_pair.py <frames dir> [--tolerance 1.0]
 """
 import argparse
 import glob
@@ -26,72 +21,66 @@ import os
 import numpy as np
 from PIL import Image
 
-
-def luma(rgb):
-    return (rgb[:, :, 0].astype(np.uint32) * 299
-            + rgb[:, :, 1].astype(np.uint32) * 587
-            + rgb[:, :, 2].astype(np.uint32) * 114) // 1000
+SAMPLES = 2000
+SAMPLE_SEED = 1234
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("frames_dir")
-    parser.add_argument("--accept", type=float, default=0.01,
-                        help="maximum not-matching / matching ratio (default 1%%)")
-    parser.add_argument("--top", type=int, default=10)
+    parser.add_argument("--tolerance", type=float, default=1.0,
+                        help="maximum notMatching/matching percentage")
+    parser.add_argument("--prefilter", type=float, default=95.0,
+                        help="minimum sampled-pixel match percentage to verify exactly")
     args = parser.parse_args()
 
     files = sorted(glob.glob(os.path.join(args.frames_dir, "*.jpg")))
-    if len(files) < 2:
-        raise SystemExit("need at least two frames")
-    print("loading %d frames..." % len(files))
-    gray = np.stack([
-        luma(np.asarray(Image.open(f).convert("RGB"), dtype=np.uint8)).astype(np.uint8)
-        for f in files])
-    gray = np.ascontiguousarray(gray)
-    n = len(gray)
+    if not files:
+        raise SystemExit(f"no frames in {args.frames_dir}")
+    n = len(files)
+    print(f"{n} frames")
 
-    sub = np.ascontiguousarray(gray[:, ::8, ::8].astype(np.float32))
+    first = np.asarray(Image.open(files[0]).convert("RGB"))
+    height, width = first.shape[:2]
+    rng = np.random.RandomState(SAMPLE_SEED)
+    ys = rng.randint(0, height, SAMPLES)
+    xs = rng.randint(0, width, SAMPLES)
+
+    sampled = np.empty((n, SAMPLES, 3), dtype=np.uint8)
+    for k, f in enumerate(files):
+        image = np.asarray(Image.open(f).convert("RGB"))
+        sampled[k] = image[ys, xs]
+    print(f"sampled {SAMPLES} pixel positions per frame ({width}x{height})")
+
     candidates = []
-    for start in range(n - 1):
-        mismatch = (sub[start + 1:] != sub[start]).mean(axis=(1, 2))
-        for offset in np.nonzero(mismatch < 0.08)[0]:
-            candidates.append((float(mismatch[offset]), start, start + 1 + int(offset)))
-    candidates.sort()
-    print("subsample prefilter kept %d pair(s) below 8%% subsample mismatch" % len(candidates))
-    if not candidates:
-        # Nothing comes close to the acceptance rule; still report the best real
-        # numbers by verifying the pairs with the lowest subsample mismatch.
-        for start in range(n - 1):
-            mismatch = (sub[start + 1:] != sub[start]).mean(axis=(1, 2))
-            offset = int(np.argmin(mismatch))
-            candidates.append((float(mismatch[offset]), start, start + 1 + offset))
-        candidates.sort()
+    for i in range(n):
+        equal = (sampled[i + 1:] == sampled[i]).all(axis=2).mean(axis=1) * 100.0
+        for offset in np.nonzero(equal >= args.prefilter)[0]:
+            candidates.append((i, i + 1 + int(offset), float(equal[offset])))
+    print(f"{len(candidates)} candidate pairs after the sampled-pixel prefilter")
 
-    verified = []
-    for _, start, end in candidates[:2000]:
-        mismatch = float((gray[end] != gray[start]).mean())
-        verified.append((mismatch, start + 1, end + 1))
-    verified.sort()
+    recorded = []
+    best = None
+    for (i, j, _) in candidates:
+        a = np.asarray(Image.open(files[i]).convert("RGB"))
+        b = np.asarray(Image.open(files[j]).convert("RGB"))
+        matching_pixels = (a == b).all(axis=2)
+        matching = int(matching_pixels.sum())
+        not_matching = matching_pixels.size - matching
+        if matching == 0:
+            continue
+        ratio = 100.0 * not_matching / matching
+        if best is None or ratio < best[0]:
+            best = (ratio, i + 1, j + 1)
+        if ratio < args.tolerance:
+            recorded.append((ratio, i + 1, j + 1))
 
-    rgb_checked = []
-    for mismatch, start, end in verified[:args.top]:
-        a = np.asarray(Image.open(files[start - 1]).convert("RGB"), dtype=np.uint8)
-        b = np.asarray(Image.open(files[end - 1]).convert("RGB"), dtype=np.uint8)
-        unequal = (a != b).any(axis=2)
-        rgb_mismatch = float(unequal.mean())
-        rgb_checked.append((rgb_mismatch, start, end))
-
-    accepted = [p for p in rgb_checked if p[0] == 0.0 or p[0] / (1 - p[0]) < args.accept]
-    print("\nbest pairs (RGB exact pixel match):")
-    for mismatch, start, end in rgb_checked:
-        print("  frames %3d..%3d: mismatching %.2f%%  matching %.2f%%"
-              % (start, end, mismatch * 100, (1 - mismatch) * 100))
-    if accepted:
-        print("\naccepted (mismatch/matching < %.1f%%): %s" % (args.accept * 100, accepted))
-    else:
-        print("\nNO pair passes the %.1f%% rule (best mismatching %.2f%%)."
-              % (args.accept * 100, rgb_checked[0][0] * 100 if rgb_checked else 100.0))
+    if best is not None:
+        print("closest verified pair: frames %d..%d, notMatching/matching = %.2f%%"
+              % (best[1], best[2], best[0]))
+    print(f"recorded pairs below {args.tolerance}%: {len(recorded)}")
+    for (ratio, i, j) in sorted(recorded)[:20]:
+        print("  %.3f%%  frames %d..%d (loop %d)" % (ratio, i, j, j - i))
 
 
 if __name__ == "__main__":
