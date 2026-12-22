@@ -73,7 +73,7 @@ public final class MenuWorldController {
         state = State.LOADING;
         loadingStartedAt = System.currentTimeMillis();
         try {
-            minecraft.createWorldOpenFlows().openWorld(parent, WORLD_FOLDER);
+            minecraft.createWorldOpenFlows().loadLevel(parent, WORLD_FOLDER);
         } catch (RuntimeException failure) {
             state = State.FAILED;
         }
