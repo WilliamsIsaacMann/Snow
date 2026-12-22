@@ -59,8 +59,13 @@ jobs:
         if: always()
         run: |
           mkdir -p dump
-          find ~/.gradle -name '*sources*.jar' -print0 | xargs -0 -I{} sh -c 'unzip -oq "{}" -d dump/sources || true'
-          find dump -name 'Minecraft.java' -o -name 'ClientLevel.java' | head
+          find ~/.gradle -name '*.jar' | while read -r jar; do
+            if unzip -l "$jar" 2>/dev/null | grep -q 'net/minecraft/client/Minecraft.java'; then
+              echo "extracting $jar"
+              unzip -oq "$jar" 'net/minecraft/*' -d dump/sources || true
+            fi
+          done
+          find dump -name 'Minecraft.java' | head
           du -sh dump
       - uses: actions/upload-artifact@v4
         if: always()
