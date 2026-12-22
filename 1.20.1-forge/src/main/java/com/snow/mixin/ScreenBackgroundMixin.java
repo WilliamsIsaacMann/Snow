@@ -21,7 +21,7 @@ public abstract class ScreenBackgroundMixin {
         if (!((Object) this instanceof SelectWorldScreen screen)) {
             return;
         }
-        graphics.fill(0, 0, screen.width, screen.height, 0x99000000);
+        graphics.fill(0, 0, screen.width, screen.height, 0x33000000);
         callback.cancel();
     }
 
@@ -30,7 +30,7 @@ public abstract class ScreenBackgroundMixin {
         if (!((Object) this instanceof SelectWorldScreen screen)) {
             return;
         }
-        graphics.fill(0, 0, screen.width, screen.height, 0x99000000);
+        graphics.fill(0, 0, screen.width, screen.height, 0x33000000);
         callback.cancel();
     }
 }

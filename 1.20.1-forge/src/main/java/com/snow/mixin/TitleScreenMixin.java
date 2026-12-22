@@ -3,6 +3,7 @@ package com.snow.mixin;
 import com.snow.client.MenuWorldController;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.ImageButton;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -38,16 +39,21 @@ public abstract class TitleScreenMixin extends Screen {
 
     @Inject(method = "init", at = @At("TAIL"))
     private void snow$customizeWidgets(CallbackInfo callback) {
-        // Keep every vanilla/Forge button in its original place; only the icon
-        // buttons (accessibility, language) are dropped.
-        List<GuiEventListener> icons = new ArrayList<>();
+        // Keep every vanilla/Forge button in its original place; drop only the
+        // icon buttons (accessibility, language) and the copyright button - the
+        // copyright is a BUTTON widget added by init in 1.20.1, which is why
+        // cancelling render alone did not remove it.
+        List<GuiEventListener> doomed = new ArrayList<>();
         for (GuiEventListener child : this.children()) {
             if (child instanceof ImageButton) {
-                icons.add(child);
+                doomed.add(child);
+            } else if (child instanceof AbstractWidget widget
+                    && widget.getMessage().getString().startsWith("Copyright")) {
+                doomed.add(child);
             }
         }
-        for (GuiEventListener icon : icons) {
-            this.removeWidget(icon);
+        for (GuiEventListener widget : doomed) {
+            this.removeWidget(widget);
         }
     }
 
