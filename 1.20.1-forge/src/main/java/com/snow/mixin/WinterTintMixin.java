@@ -4,7 +4,7 @@ import com.snow.client.MenuWorldController;
 import com.snow.world.SnowWorldRules;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.Level;
+import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -21,10 +21,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class WinterTintMixin {
     private static final int WINTER_TINT = 0xD8E4F2;
 
-    @Inject(method = "getColor", at = @At("HEAD"), cancellable = true)
-    private void snow$winterTint(BlockState state, Level level, BlockPos pos,
-                                 CallbackInfoReturnable<Integer> callback) {
-        if (SnowWorldRules.isSnowy() || MenuWorldController.menuWorldActive()) {
+    // The 4-arg overload (with tint index) is the one the chunk renderer calls -
+    // verified against the vanilla jar (BlockColors has a 3-arg and a 4-arg getColor).
+    @Inject(method = "getColor(Lnet/minecraft/world/level/block/state/BlockState;"
+            + "Lnet/minecraft/world/level/BlockAndTintGetter;Lnet/minecraft/core/BlockPos;I)I",
+            at = @At("HEAD"), cancellable = true)
+    private void snow$winterTint(BlockState state, BlockAndTintGetter level, BlockPos pos,
+                                 int tintIndex, CallbackInfoReturnable<Integer> callback) {
+        if (tintIndex == 0
+                && (SnowWorldRules.isSnowy() || MenuWorldController.menuWorldActive())) {
             callback.setReturnValue(WINTER_TINT);
         }
     }
