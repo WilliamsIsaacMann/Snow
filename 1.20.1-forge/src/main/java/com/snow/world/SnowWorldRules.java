@@ -93,6 +93,10 @@ public final class SnowWorldRules {
                 || !(event.level instanceof ServerLevel level)) {
             return;
         }
+        // Only the overworld has weather - the nether/end would spam the check forever.
+        if (level.dimension() != net.minecraft.world.level.Level.OVERWORLD) {
+            return;
+        }
         if (++weatherCheck % 100 != 0) {
             return;
         }
