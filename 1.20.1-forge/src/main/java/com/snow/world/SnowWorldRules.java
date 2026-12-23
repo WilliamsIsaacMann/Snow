@@ -121,8 +121,8 @@ public final class SnowWorldRules {
             }
             // 1.20.1 types the field as PalettedContainerRO; the actual object
             // is a writable PalettedContainer, so a runtime pattern match works.
-            PalettedContainerRO<Holder<Biome>> current = section.getBiomes();
-            if (!(current instanceof PalettedContainer<Holder<Biome>> biomes)) {
+            PalettedContainerRO<Holder<Biome>> container = section.getBiomes();
+            if (!(container instanceof PalettedContainer<Holder<Biome>> biomes)) {
                 continue;
             }
             for (int x = 0; x < 4; x++) {
