@@ -153,6 +153,50 @@ public final class MenuWorldController {
         }
     }
 
+    /**
+     * The menu world keeps its snow WEATHER but no accumulated snow: the weather is
+     * forced on and layers near the player are stripped, periodically.
+     */
+    private static void cleanMenuWorld(Minecraft minecraft) {
+        net.minecraft.client.server.IntegratedServer server = minecraft.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            try {
+                net.minecraft.server.level.ServerLevel level = server.overworld();
+                if (!level.isRaining()) {
+                    level.setWeatherParameters(0, 1_000_000, true, false);
+                    LOGGER.info("[snow] menu world: snowfall forced");
+                }
+                if (level.players().isEmpty()) {
+                    return;
+                }
+                net.minecraft.core.BlockPos center = level.players().get(0).blockPosition();
+                int removed = 0;
+                for (int dx = -24; dx <= 24; dx++) {
+                    for (int dz = -24; dz <= 24; dz++) {
+                        for (int y = center.getY() - 16; y <= center.getY() + 32; y++) {
+                            net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(
+                                    center.getX() + dx, y, center.getZ() + dz);
+                            if (level.getBlockState(pos)
+                                    .is(net.minecraft.world.level.block.Blocks.SNOW)) {
+                                level.setBlock(pos, net.minecraft.world.level.block.Blocks.AIR
+                                        .defaultBlockState(), 2);
+                                removed++;
+                            }
+                        }
+                    }
+                }
+                if (removed > 0) {
+                    LOGGER.info("[snow] menu world: removed {} snow layers", removed);
+                }
+            } catch (Throwable failure) {
+                LOGGER.error("[snow] menu world cleanup failed", failure);
+            }
+        });
+    }
+
     private MenuWorldController() {
     }
 }
