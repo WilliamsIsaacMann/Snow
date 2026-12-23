@@ -55,12 +55,29 @@ public final class MenuWorldController {
     /** Keeps the vanilla world-loading progress screens from replacing the title. */
     @SubscribeEvent
     public static void onScreenOpening(ScreenEvent.Opening event) {
+        Screen target = event.getNewScreen();
+        if (target == null) {
+            return;
+        }
+        if (state == State.ACTIVE && target instanceof ProgressScreen) {
+            // A world load is starting: shut the menu world down first so the load
+            // runs in the vanilla state (thread dump showed the render thread stuck
+            // in glfwSwapBuffers during the loading tick loop).
+            LOGGER.info("[snow] world load started - shutting the menu world down");
+            Minecraft minecraft = Minecraft.getInstance();
+            net.minecraft.client.server.IntegratedServer server =
+                    minecraft.getSingleplayerServer();
+            if (server != null) {
+                server.halt(false);
+            }
+            minecraft.options.hideGui = false;
+            state = State.FAILED;
+            return;
+        }
         if (state != State.LOADING) {
             return;
         }
-        Screen target = event.getNewScreen();
-        if (target == null
-                || target instanceof ErrorScreen || target instanceof ConfirmScreen) {
+        if (target instanceof ErrorScreen || target instanceof ConfirmScreen) {
             return;
         }
         event.setCanceled(true);
