@@ -59,28 +59,9 @@ public final class MenuWorldController {
         if (target == null) {
             return;
         }
-        // Close the menu world as early as possible: while the create-world screen is
-        // still open the client is in its normal loop, so the shutdown completes before
-        // the synchronous world-load loop ever starts (that loop is where it stalled).
-        if (state == State.ACTIVE
-                && (target instanceof ProgressScreen
-                || target instanceof net.minecraft.client.gui.screens.worldselection.CreateWorldScreen)) {
-            // Intercept the world action: close the menu world FIRST (synchronously,
-            // in the normal client loop), then let the creation/join proceed in the
-            // plain vanilla state.
-            LOGGER.info("[snow] world action intercepted ({}) - closing the menu world",
-                    target.getClass().getSimpleName());
-            Minecraft minecraft = Minecraft.getInstance();
-            // Set the state FIRST: clearLevel opens screens, which fire this event
-            // again - without this it recursed thousands of levels deep.
-            state = State.FAILED;
-            minecraft.options.hideGui = false;
-            try {
-                minecraft.clearLevel();
-                LOGGER.info("[snow] menu world closed - world creation can proceed");
-            } catch (Throwable failure) {
-                LOGGER.error("[snow] failed to close the menu world", failure);
-            }
+        if (state == State.ACTIVE && target instanceof ProgressScreen) {
+            // Joining an existing world (no WorldOpenFlows hook for that path yet).
+            prepareForWorldLoad("ProgressScreen");
             return;
         }
         if (state != State.LOADING) {
@@ -141,6 +122,30 @@ public final class MenuWorldController {
             minecraft.createWorldOpenFlows().loadLevel(parent, WORLD_FOLDER);
         } catch (RuntimeException failure) {
             state = State.FAILED;
+        }
+    }
+
+    /**
+     * Called right before a world creation/join flow starts: closes the menu world
+     * synchronously in the normal client loop so the load runs in the vanilla state.
+     */
+    public static void prepareForWorldLoad(String source) {
+        if (state != State.ACTIVE) {
+            LOGGER.info("[snow] world load ({}) - menu world already closed ({})",
+                    source, state);
+            return;
+        }
+        LOGGER.info("[snow] world load ({}) - closing the menu world", source);
+        Minecraft minecraft = Minecraft.getInstance();
+        // Set the state FIRST: clearLevel opens screens, which fire the screen event
+        // again - without this it recursed thousands of levels deep.
+        state = State.FAILED;
+        minecraft.options.hideGui = false;
+        try {
+            minecraft.clearLevel();
+            LOGGER.info("[snow] menu world closed - the world flow can proceed");
+        } catch (Throwable failure) {
+            LOGGER.error("[snow] failed to close the menu world", failure);
         }
     }
 

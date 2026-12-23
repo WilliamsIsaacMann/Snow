@@ -10,7 +10,8 @@
     "ScreenBackgroundMixin",
     "SelectionListBackgroundMixin",
     "TitleScreenMixin",
-    "WinterTintMixin"
+    "WinterTintMixin",
+    "WorldOpenFlowsMixin"
   ],
   "minVersion": "0.8",
   "refmap": "snow.refmap.json",
