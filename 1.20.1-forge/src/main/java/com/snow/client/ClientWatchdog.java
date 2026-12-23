@@ -2,6 +2,9 @@ package com.snow.client;
 
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ProgressScreen;
+import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -21,6 +24,7 @@ public final class ClientWatchdog {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final long STALL_MILLIS = 30_000L;
     private static final long DUMP_INTERVAL_MILLIS = 60_000L;
+    private static final long SCREEN_MILLIS = 20_000L;
     private static volatile long lastTick = System.currentTimeMillis();
     private static boolean started;
 
@@ -35,6 +39,18 @@ public final class ClientWatchdog {
         }
     }
 
+    private static String screenName() {
+        try {
+            Object screen = Minecraft.getInstance().screen;
+            if (screen instanceof ProgressScreen || screen instanceof ReceivingLevelScreen) {
+                return screen.getClass().getSimpleName();
+            }
+        } catch (Throwable ignored) {
+            // reading the screen off-thread is best effort only
+        }
+        return null;
+    }
+
     private static synchronized void start() {
         if (started) {
             return;
@@ -42,6 +58,8 @@ public final class ClientWatchdog {
         started = true;
         Thread watchdog = new Thread(() -> {
             long lastDump = 0L;
+            String stuckScreen = null;
+            long stuckSince = 0L;
             while (true) {
                 try {
                     Thread.sleep(5_000L);
@@ -50,10 +68,20 @@ public final class ClientWatchdog {
                 }
                 long now = System.currentTimeMillis();
                 long stalled = now - lastTick;
-                if (stalled > STALL_MILLIS && now - lastDump > DUMP_INTERVAL_MILLIS) {
+                // A loading screen that never goes away also counts as a hang, even
+                // when the render thread keeps animating (e.g. a stuck worldgen future).
+                String screen = screenName();
+                boolean loading = screen != null;
+                if (loading && !screen.equals(stuckScreen)) {
+                    stuckScreen = screen;
+                    stuckSince = now;
+                }
+                long stuckFor = loading ? now - stuckSince : 0L;
+                boolean hanging = stalled > STALL_MILLIS || stuckFor > SCREEN_MILLIS;
+                if (hanging && now - lastDump > DUMP_INTERVAL_MILLIS) {
                     lastDump = now;
-                    LOGGER.error("[snow] client thread stalled for {} ms - dumping threads",
-                            stalled);
+                    LOGGER.error("[snow] client stuck (no tick {} ms, screen {} for {} ms)"
+                            + " - dumping threads", stalled, screen, stuckFor);
                     Thread.getAllStackTraces().forEach((thread, stack) -> {
                         StringBuilder builder = new StringBuilder()
                                 .append('"').append(thread.getName()).append("\" ")
