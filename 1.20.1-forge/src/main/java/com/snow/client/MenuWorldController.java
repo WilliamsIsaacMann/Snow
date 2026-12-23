@@ -70,11 +70,16 @@ public final class MenuWorldController {
             // again - without this it recursed thousands of levels deep.
             state = State.FAILED;
             minecraft.options.hideGui = false;
-            try {
-                minecraft.clearLevel();
-            } catch (Throwable failure) {
-                LOGGER.error("[snow] failed to close the menu world", failure);
-            }
+            // Deferred to the next tick: running clearLevel inside a screen-opening
+            // chain scrambles the world-load sequence (it opens screens itself).
+            minecraft.tell(() -> {
+                try {
+                    LOGGER.info("[snow] closing the menu world (deferred)");
+                    minecraft.clearLevel();
+                } catch (Throwable failure) {
+                    LOGGER.error("[snow] failed to close the menu world", failure);
+                }
+            });
             return;
         }
         if (state != State.LOADING) {
