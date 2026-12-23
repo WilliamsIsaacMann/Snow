@@ -105,10 +105,12 @@ public final class MenuWorldController {
                 state = State.ACTIVE;
                 LOGGER.info("[snow] menu world active after {} ms",
                         System.currentTimeMillis() - loadingStartedAt);
-                if (minecraft.level instanceof net.minecraft.server.level.ServerLevel server) {
+                net.minecraft.client.server.IntegratedServer server =
+                        minecraft.getSingleplayerServer();
+                if (server != null) {
                     // No snowfall in the menu world: it only buries the scene under snow.
-                    server.getServer().execute(() -> {
-                        server.setWeatherParameters(200000, 0, false, false);
+                    server.execute(() -> {
+                        server.overworld().setWeatherParameters(200000, 0, false, false);
                         LOGGER.info("[snow] menu world weather cleared");
                     });
                 }
