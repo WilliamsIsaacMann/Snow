@@ -64,28 +64,33 @@ Not implemented: the pale/white winter tint. A block colour tint can only MULTIP
 texture colour (it can darken, never whiten), so a pale winter look needs a shader or a
 resource-pack style texture override rather than vanilla tinting.
 
-## Logging
+## Logging (mandatory convention)
 
-Every feature logs its activation and every failure with the exception through log4j
-(`LogUtils.getLogger()`), so `logs/latest.log` always shows what actually happened - a
-feature that silently does nothing is a bug. When implementing anything new, add log lines
-on the success path AND on every early return that could explain a failure (missing world
-data, unresolved registry entry, cancelled event, ...).
+Logging is how this project is debugged - the agent cannot run the game, so the log is the
+only witness. Every feature logs enough that a failure can be located from `logs/latest.log`
+alone, without guessing:
 
-## Layout
+- **Every step**: log activation, state transitions, early returns that explain a failure
+  (missing world data, unresolved registry entry, cancelled event, wrong screen class, ...)
+  and every caught exception WITH the exception (`LOGGER.error("...", failure)`).
+- **Every risky hook** (worldgen, chunk, render, event handlers) is wrapped in
+  `try/catch (Throwable)` that logs - a hook must never die silently.
+- **Throttle repeats** (log once per key with a `Set`), never spam per frame.
+- **Diagnostics for stalls**: `ClientWatchdog` (a daemon thread) notices when the client
+  stops ticking or a loading screen stays up and dumps ALL thread stacks into the log -
+  repeated every 10 s, so a force-quit still leaves a dump.
+- **Temporary traces are fine**: e.g. a mixin logging every unique (screen, texture, caller)
+  blit pair found the dirt backdrop that hid behind three "obvious" fixes. Remove them once
+  the cause is understood.
 
-- `1.20.1-forge/` - the Forge 1.20.1 variant (ForgeGradle 6.0.54, Forge 47.4.20,
-  official mappings, Gradle 8.14.5, Java 17, MixinGradle 0.7.38).
-- `.github/workflows/build.yml` - CI builds the variant on GitHub Actions.
-- `tools/build_menu_loop.py` - turns ViewRecorder frames into a seamless menu loop.
-- `tools/find_loop_pair.py` - intelligent loop search: position/velocity/shape seam streams over a
-  +/-5 frame window, activity and anchor gates, ranked output (`--exact` keeps the binary 1% rule).
+What was actually done here, as examples:
 
-## Building
+| Symptom | Log evidence that found it |
+| --- | --- |
+| Buttons looked vanilla | `Mixin apply failed ... ButtonMixin ... renderWidget in Button` - one WARN, whole config aborted |
+| Copyright line stayed | widget list re-rendered a Button widget created in init (bytecode scan, then removed by message prefix) |
+| Dirt backdrop on the world list | `[snow] blit screen=SelectWorldScreen texture=.../options_background.png caller=AbstractSelectionList.m_88315_` |
+| Black screen on world create | Watchdog dump: Render thread stuck in native `glfwSwapBuffers` in the `doWorldLoad` tick loop |
 
-All builds run on GitHub Actions, never locally. Push to the repository and
-download the jar from the workflow artifacts.
-
-## License
-
-MIT
+Read the instance log (`.../instances/<name>/minecraft/logs/latest.log`) after every user
+report - never speculate when the log can answer.
