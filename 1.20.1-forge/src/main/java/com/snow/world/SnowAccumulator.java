@@ -57,57 +57,39 @@ public final class SnowAccumulator {
                 && level.getBlockState(pos).isAir()) {
             pos.move(0, -1, 0);
         }
-        BlockState ground = level.getBlockState(pos);
-        if (ground.isAir() || !ground.isSolidRender(level, pos)) {
+        BlockState top = level.getBlockState(pos);
+        if (top.isAir()) {
             return;
         }
-        int stack = snowStack(level, pos);
+        if (top.is(Blocks.SNOW)) {
+            // A partial layer is the top: fill it up, then it becomes a block.
+            int layers = top.getValue(SnowLayerBlock.LAYERS);
+            if (layers < 8) {
+                level.setBlockAndUpdate(pos, top.setValue(SnowLayerBlock.LAYERS, layers + 1));
+            } else {
+                level.setBlockAndUpdate(pos, Blocks.SNOW_BLOCK.defaultBlockState());
+            }
+            return;
+        }
+        int stack = 0;
+        if (top.is(Blocks.SNOW_BLOCK)) {
+            // Count the existing snow tower; it may grow up to MAX_HEIGHT.
+            BlockPos.MutableBlockPos below = pos.mutable();
+            while (stack < MAX_HEIGHT && level.getBlockState(below).is(Blocks.SNOW_BLOCK)) {
+                stack++;
+                below.move(0, -1, 0);
+            }
+        } else if (!top.isSolidRender(level, pos)) {
+            return;
+        }
         if (stack >= MAX_HEIGHT) {
             return;
         }
         BlockPos above = pos.above();
-        BlockState state = level.getBlockState(above);
-        if (state.is(Blocks.SNOW)) {
-            int layers = state.getValue(SnowLayerBlock.LAYERS);
-            if (layers < 8) {
-                level.setBlockAndUpdate(above, state.setValue(SnowLayerBlock.LAYERS, layers + 1));
-            } else {
-                level.setBlockAndUpdate(above, Blocks.SNOW_BLOCK.defaultBlockState());
-            }
-        } else if (state.isAir()) {
+        if (level.getBlockState(above).isAir()) {
             level.setBlockAndUpdate(above, Blocks.SNOW.defaultBlockState()
                     .setValue(SnowLayerBlock.LAYERS, 1 + level.random.nextInt(3)));
-        } else if (state.is(Blocks.SNOW_BLOCK)) {
-            placeAboveSnow(level, above);
         }
-    }
-
-    private static void placeAboveSnow(ServerLevel level, BlockPos snowTop) {
-        BlockPos target = snowTop.above();
-        if (!level.getBlockState(target).isAir()) {
-            return;
-        }
-        level.setBlockAndUpdate(target, Blocks.SNOW.defaultBlockState()
-                .setValue(SnowLayerBlock.LAYERS, 1 + level.random.nextInt(3)));
-    }
-
-    /** Height of the existing snow stack (snow blocks plus a partial layer). */
-    private static int snowStack(ServerLevel level, BlockPos ground) {
-        int height = 0;
-        BlockPos.MutableBlockPos pos = ground.above().mutable();
-        while (height <= MAX_HEIGHT) {
-            BlockState state = level.getBlockState(pos);
-            if (state.is(Blocks.SNOW_BLOCK)) {
-                height++;
-                pos.move(0, 1, 0);
-            } else if (state.is(Blocks.SNOW)) {
-                height++;
-                break;
-            } else {
-                break;
-            }
-        }
-        return height;
     }
 
     private SnowAccumulator() {

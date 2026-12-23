@@ -101,7 +101,9 @@ public final class SnowWorldRules {
             return;
         }
         if (!level.isRaining()) {
-            boolean thunder = level.random.nextInt(5) == 0;
+            // Keep the current thunder state: re-rolling it on every restart made
+            // the sky brightness flicker ("day turning on and off").
+            boolean thunder = level.isThundering();
             LOGGER.info("[snow] restarting snowfall (thunder={})", thunder);
             level.setWeatherParameters(0, 24000, true, thunder);
         }
