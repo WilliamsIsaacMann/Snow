@@ -3,7 +3,7 @@ package com.snow.mixin;
 import com.snow.world.SnowWorldRules;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -21,7 +21,7 @@ public abstract class WinterTintMixin {
     private static final int WINTER_TINT = 0xD8E4F2;
 
     @Inject(method = "getColor", at = @At("HEAD"), cancellable = true)
-    private void snow$winterTint(BlockState state, BlockAndTintGetter level,
+    private void snow$winterTint(BlockState state, Level level,
                                  BlockPos pos, int tintIndex,
                                  CallbackInfoReturnable<Integer> callback) {
         if (tintIndex == 0 && SnowWorldRules.isSnowy()) {
