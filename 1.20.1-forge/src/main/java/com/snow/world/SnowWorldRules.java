@@ -11,7 +11,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
-import com.snow.mixin.SectionBiomeAccessor;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.MobSpawnEvent;
 import net.minecraftforge.event.level.ChunkEvent;
@@ -119,8 +119,12 @@ public final class SnowWorldRules {
             if (section == null) {
                 continue;
             }
-            PalettedContainer<Holder<Biome>> biomes =
-                    ((SectionBiomeAccessor) (Object) section).snow$getBiomes();
+            // 1.20.1 types the field as PalettedContainerRO; the actual object
+            // is a writable PalettedContainer, so a runtime pattern match works.
+            PalettedContainerRO<Holder<Biome>> current = section.getBiomes();
+            if (!(current instanceof PalettedContainer<Holder<Biome>> biomes)) {
+                continue;
+            }
             for (int x = 0; x < 4; x++) {
                 for (int y = 0; y < 4; y++) {
                     for (int z = 0; z < 4; z++) {
