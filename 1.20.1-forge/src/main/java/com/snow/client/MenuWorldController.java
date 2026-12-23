@@ -59,7 +59,12 @@ public final class MenuWorldController {
         if (target == null) {
             return;
         }
-        if (state == State.ACTIVE && target instanceof ProgressScreen) {
+        // Close the menu world as early as possible: while the create-world screen is
+        // still open the client is in its normal loop, so the shutdown completes before
+        // the synchronous world-load loop ever starts (that loop is where it stalled).
+        if (state == State.ACTIVE
+                && (target instanceof ProgressScreen
+                || target instanceof net.minecraft.client.gui.screens.worldselection.CreateWorldScreen)) {
             // A world load is starting: close the menu world the vanilla way (server,
             // connection and level) first, so the load runs in the plain title state.
             // Thread dumps showed the load never completing while the menu world's
