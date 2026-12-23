@@ -65,6 +65,10 @@ public final class SnowWorldRules {
         if (snowy) {
             ServerLevel overworld = event.getServer().overworld();
             overworld.setWeatherParameters(0, 1_000_000, true, false);
+            if (!overworld.isDay()) {
+                LOGGER.info("[snow] it was night - setting the time to day");
+                overworld.setDayTime(1000L);
+            }
             overworld.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING)
                     .set(false, event.getServer());
             LOGGER.info("[snow] snowfall forced on, doMobSpawning disabled");
@@ -74,6 +78,7 @@ public final class SnowWorldRules {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         snowy = false;
+        processed.clear();
     }
 
     @SubscribeEvent
@@ -107,7 +112,10 @@ public final class SnowWorldRules {
         if (level.dimension() != net.minecraft.world.level.Level.OVERWORLD) {
             return;
         }
-        if (++weatherCheck % 100 != 0) {
+        if (++weatherCheck % 20 == 0) {
+            processLoadedChunks(level);
+        }
+        if (weatherCheck % 100 != 0) {
             return;
         }
         if (!level.isRaining()) {
@@ -119,19 +127,32 @@ public final class SnowWorldRules {
         }
     }
 
-    @SubscribeEvent
-    public static void onChunkLoad(ChunkEvent.Load event) {
-        if (!snowy || !(event.getLevel() instanceof ServerLevel level)) {
-            return;
-        }
-        ChunkAccess chunk = event.getChunk();
-        try {
-            // Only touch finished chunks: rewriting the biome palette of a chunk
-            // that worldgen threads are still filling can kill the generator and
-            // leave the loading screen up forever.
-            if (chunk.getStatus() != ChunkStatus.FULL) {
-                return;
+    private static final java.util.Set<Long> processed =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Runs the biome/snow pass on the chunks around every player, once per chunk. */
+    private static void processLoadedChunks(ServerLevel level) {
+        for (net.minecraft.server.level.ServerPlayer player : level.players()) {
+            net.minecraft.world.level.ChunkPos center = player.chunkPosition();
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    int x = center.x + dx;
+                    int z = center.z + dz;
+                    if (!processed.add(net.minecraft.world.level.ChunkPos.asLong(x, z))) {
+                        continue;
+                    }
+                    try {
+                        processChunk(level, level.getChunk(x, z));
+                    } catch (Throwable failure) {
+                        LOGGER.error("[snow] chunk pass failed at {},{}", x, z, failure);
+                    }
+                }
             }
+        }
+    }
+
+    private static void processChunk(ServerLevel level, ChunkAccess chunk) {
+        try {
             Holder<Biome> snowBiome = level.registryAccess()
                     .registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.SNOWY_PLAINS);
             boolean changed = false;
@@ -163,6 +184,19 @@ public final class SnowWorldRules {
             laySnow(level, chunk);
         } catch (Throwable failure) {
             LOGGER.error("[snow] biome replacement failed for chunk {}", chunk.getPos(), failure);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedIn(
+            net.minecraftforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event) {
+        if (!snowy || !(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) {
+            return;
+        }
+        net.minecraft.server.MinecraftServer server = player.getServer();
+        if (server != null) {
+            server.getPlayerList().deop(player.getGameProfile());
+            LOGGER.info("[snow] commands disabled for {}", player.getGameProfile().getName());
         }
     }
 
