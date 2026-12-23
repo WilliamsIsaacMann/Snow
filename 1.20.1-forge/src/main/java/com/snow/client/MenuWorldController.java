@@ -66,13 +66,15 @@ public final class MenuWorldController {
             // connection was still alive.
             LOGGER.info("[snow] world load started - closing the menu world first");
             Minecraft minecraft = Minecraft.getInstance();
+            // Set the state FIRST: clearLevel opens screens, which fire this event
+            // again - without this it recursed thousands of levels deep.
+            state = State.FAILED;
+            minecraft.options.hideGui = false;
             try {
                 minecraft.clearLevel();
             } catch (Throwable failure) {
                 LOGGER.error("[snow] failed to close the menu world", failure);
             }
-            minecraft.options.hideGui = false;
-            state = State.FAILED;
             return;
         }
         if (state != State.LOADING) {

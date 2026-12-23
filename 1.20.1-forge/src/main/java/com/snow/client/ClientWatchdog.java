@@ -25,6 +25,7 @@ public final class ClientWatchdog {
     private static final long STALL_MILLIS = 30_000L;
     private static final long DUMP_INTERVAL_MILLIS = 60_000L;
     private static final long SCREEN_MILLIS = 10_000L;
+    private static final int MAX_FRAMES = 32;
     private static volatile long lastTick = System.currentTimeMillis();
     private static boolean started;
 
@@ -81,7 +82,7 @@ public final class ClientWatchdog {
                 boolean hanging = stalled > STALL_MILLIS || loadingHang;
                 // While a loading screen is stuck, repeat the dump every interval so a
                 // force-quit at any moment still leaves at least one dump in the log.
-                long interval = loadingHang ? SCREEN_MILLIS : DUMP_INTERVAL_MILLIS;
+                long interval = loadingHang ? DUMP_INTERVAL_MILLIS : DUMP_INTERVAL_MILLIS;
                 if (hanging && now - lastDump > interval) {
                     lastDump = now;
                     LOGGER.error("[snow] client stuck (no tick {} ms, screen {} for {} ms)"
@@ -90,7 +91,13 @@ public final class ClientWatchdog {
                         StringBuilder builder = new StringBuilder()
                                 .append('"').append(thread.getName()).append("\" ")
                                 .append(thread.getState());
+                        int frames = 0;
                         for (StackTraceElement element : stack) {
+                            if (frames++ >= MAX_FRAMES) {
+                                builder.append("\n    ... ").append(stack.length - MAX_FRAMES)
+                                        .append(" more frames");
+                                break;
+                            }
                             builder.append("\n    at ").append(element);
                         }
                         LOGGER.error(builder.toString());
