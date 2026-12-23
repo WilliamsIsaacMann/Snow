@@ -35,6 +35,7 @@ import java.nio.file.Path;
 public final class MenuWorldController {
     private static final Logger LOGGER = LogUtils.getLogger();
     public static final String WORLD_FOLDER = "snow-menu-world";
+    private static int menuCheck;
     private static final long LOAD_TIMEOUT_MILLIS = 180_000L;
 
     private enum State { OFF, LOADING, ACTIVE, FAILED }
@@ -80,6 +81,9 @@ public final class MenuWorldController {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
+        if (state == State.ACTIVE && ++menuCheck % 100 == 0) {
+            cleanMenuWorld(minecraft);
+        }
         if (state == State.LOADING) {
             if (minecraft.level != null && minecraft.player != null) {
                 menuLevel = minecraft.level;
