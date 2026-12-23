@@ -35,7 +35,6 @@ import java.nio.file.Path;
 public final class MenuWorldController {
     private static final Logger LOGGER = LogUtils.getLogger();
     public static final String WORLD_FOLDER = "snow-menu-world";
-    private static int menuCheck;
     private static final long LOAD_TIMEOUT_MILLIS = 180_000L;
 
     private enum State { OFF, LOADING, ACTIVE, FAILED }
@@ -81,9 +80,6 @@ public final class MenuWorldController {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (state == State.ACTIVE && ++menuCheck % 100 == 0) {
-            cleanMenuWorld(minecraft);
-        }
         if (state == State.LOADING) {
             if (minecraft.level != null && minecraft.player != null) {
                 menuLevel = minecraft.level;
@@ -113,8 +109,14 @@ public final class MenuWorldController {
         return state == State.ACTIVE || state == State.FAILED;
     }
 
+    private static boolean menuWorldReset;
+
     private static void start(Screen parent) {
         Minecraft minecraft = Minecraft.getInstance();
+        if (!menuWorldReset) {
+            menuWorldReset = true;
+            resetMenuWorld(minecraft);
+        }
         Path worldPath = minecraft.gameDirectory.toPath().resolve("saves").resolve(WORLD_FOLDER);
         if (!Files.isDirectory(worldPath)) {
             state = State.FAILED;
@@ -154,47 +156,77 @@ public final class MenuWorldController {
     }
 
     /**
-     * The menu world keeps its snow WEATHER but no accumulated snow: the weather is
-     * forced on and layers near the player are stripped, periodically.
+     * The menu world is a disposable copy: on every start it is re-created from the
+     * source save, so snow (or anything else) can never pile up in it. Configured by
+     * config/snow-client.json ({"resetMenuWorld": true, "menuWorldSource": "..."}),
+     * the source resolved against the game directory.
      */
-    private static void cleanMenuWorld(Minecraft minecraft) {
-        net.minecraft.client.server.IntegratedServer server = minecraft.getSingleplayerServer();
-        if (server == null) {
+    private static void resetMenuWorld(Minecraft minecraft) {
+        try {
+            java.nio.file.Path config = minecraft.gameDirectory.toPath()
+                    .resolve("config").resolve("snow-client.json");
+            boolean reset = true;
+            String sourceText = "../1.12.2(4)/minecraft/saves/New World-";
+            if (java.nio.file.Files.isRegularFile(config)) {
+                com.google.gson.JsonObject json = com.google.gson.JsonParser
+                        .parseString(java.nio.file.Files.readString(config)).getAsJsonObject();
+                if (json.has("resetMenuWorld")) {
+                    reset = json.get("resetMenuWorld").getAsBoolean();
+                }
+                if (json.has("menuWorldSource")) {
+                    sourceText = json.get("menuWorldSource").getAsString();
+                }
+            } else {
+                com.google.gson.JsonObject json = new com.google.gson.JsonObject();
+                json.addProperty("resetMenuWorld", reset);
+                json.addProperty("menuWorldSource", sourceText);
+                java.nio.file.Files.createDirectories(config.getParent());
+                java.nio.file.Files.writeString(config, json.toString());
+            }
+            if (!reset) {
+                LOGGER.info("[snow] menu world reset disabled by config");
+                return;
+            }
+            java.nio.file.Path source = minecraft.gameDirectory.toPath().resolve(sourceText)
+                    .normalize();
+            java.nio.file.Path target = minecraft.gameDirectory.toPath()
+                    .resolve("saves").resolve(WORLD_FOLDER);
+            if (!java.nio.file.Files.isDirectory(source)) {
+                LOGGER.warn("[snow] menu world source missing: {}", source);
+                return;
+            }
+            deleteRecursively(target);
+            copyRecursively(source, target);
+            LOGGER.info("[snow] menu world reset from {}", source);
+        } catch (Throwable failure) {
+            LOGGER.error("[snow] menu world reset failed", failure);
+        }
+    }
+
+    private static void deleteRecursively(java.nio.file.Path path) throws java.io.IOException {
+        if (!java.nio.file.Files.exists(path)) {
             return;
         }
-        server.execute(() -> {
-            try {
-                net.minecraft.server.level.ServerLevel level = server.overworld();
-                if (!level.isRaining()) {
-                    level.setWeatherParameters(0, 1_000_000, true, false);
-                    LOGGER.info("[snow] menu world: snowfall forced");
-                }
-                if (level.players().isEmpty()) {
-                    return;
-                }
-                net.minecraft.core.BlockPos center = level.players().get(0).blockPosition();
-                int removed = 0;
-                for (int dx = -24; dx <= 24; dx++) {
-                    for (int dz = -24; dz <= 24; dz++) {
-                        for (int y = center.getY() - 16; y <= center.getY() + 32; y++) {
-                            net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(
-                                    center.getX() + dx, y, center.getZ() + dz);
-                            if (level.getBlockState(pos)
-                                    .is(net.minecraft.world.level.block.Blocks.SNOW)) {
-                                level.setBlock(pos, net.minecraft.world.level.block.Blocks.AIR
-                                        .defaultBlockState(), 2);
-                                removed++;
-                            }
-                        }
-                    }
-                }
-                if (removed > 0) {
-                    LOGGER.info("[snow] menu world: removed {} snow layers", removed);
-                }
-            } catch (Throwable failure) {
-                LOGGER.error("[snow] menu world cleanup failed", failure);
+        try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(path)) {
+            for (java.nio.file.Path entry : walk.sorted(java.util.Comparator.reverseOrder())
+                    .collect(java.util.stream.Collectors.toList())) {
+                java.nio.file.Files.deleteIfExists(entry);
             }
-        });
+        }
+    }
+
+    private static void copyRecursively(java.nio.file.Path source, java.nio.file.Path target)
+            throws java.io.IOException {
+        try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(source)) {
+            for (java.nio.file.Path entry : walk.collect(java.util.stream.Collectors.toList())) {
+                java.nio.file.Path destination = target.resolve(source.relativize(entry));
+                if (java.nio.file.Files.isDirectory(entry)) {
+                    java.nio.file.Files.createDirectories(destination);
+                } else {
+                    java.nio.file.Files.copy(entry, destination);
+                }
+            }
+        }
     }
 
     private MenuWorldController() {
