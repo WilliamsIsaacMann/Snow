@@ -105,15 +105,6 @@ public final class MenuWorldController {
                 state = State.ACTIVE;
                 LOGGER.info("[snow] menu world active after {} ms",
                         System.currentTimeMillis() - loadingStartedAt);
-                net.minecraft.client.server.IntegratedServer server =
-                        minecraft.getSingleplayerServer();
-                if (server != null) {
-                    // No snowfall in the menu world: it only buries the scene under snow.
-                    server.execute(() -> {
-                        server.overworld().setWeatherParameters(200000, 0, false, false);
-                        LOGGER.info("[snow] menu world weather cleared");
-                    });
-                }
             } else if (System.currentTimeMillis() - loadingStartedAt > LOAD_TIMEOUT_MILLIS) {
                 state = State.FAILED;
                 LOGGER.warn("[snow] menu world load timed out");
