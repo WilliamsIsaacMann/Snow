@@ -11,8 +11,6 @@ import net.minecraft.world.level.saveddata.SavedData;
  */
 public final class SnowWorldData extends SavedData {
     public static final String NAME = "snow_world";
-    public static final SavedData.Factory<SnowWorldData> FACTORY =
-            new SavedData.Factory<>(SnowWorldData::new, SnowWorldData::load, null);
 
     private boolean snowy;
 
@@ -31,14 +29,15 @@ public final class SnowWorldData extends SavedData {
         return tag;
     }
 
-    public static SnowWorldData load(CompoundTag tag,
-                                     net.minecraft.core.HolderLookup.Provider registries) {
+    public static SnowWorldData load(CompoundTag tag) {
         SnowWorldData data = new SnowWorldData();
         data.snowy = tag.getBoolean("snowy");
         return data;
     }
 
     public static SnowWorldData of(ServerLevel level) {
-        return level.getDataStorage().computeIfAbsent(FACTORY, NAME);
+        // 1.20.1 DataStorage API: (loader, constructor, name) - Factory is 1.20.5+.
+        return level.getDataStorage()
+                .computeIfAbsent(SnowWorldData::load, SnowWorldData::new, NAME);
     }
 }
