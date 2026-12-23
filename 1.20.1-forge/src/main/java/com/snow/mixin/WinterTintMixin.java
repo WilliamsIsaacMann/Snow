@@ -1,7 +1,7 @@
 package com.snow.mixin;
 
 import com.snow.world.SnowWorldRules;
-import net.minecraft.client.renderer.block.BlockColors;
+import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
