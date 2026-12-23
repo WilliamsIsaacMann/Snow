@@ -3,6 +3,7 @@ package com.snow.client;
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ProgressScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.ErrorScreen;
 import net.minecraft.client.gui.screens.Screen;
