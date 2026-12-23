@@ -109,14 +109,11 @@ public final class MenuWorldController {
         return state == State.ACTIVE || state == State.FAILED;
     }
 
-    private static boolean menuWorldReset;
-
     private static void start(Screen parent) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (!menuWorldReset) {
-            menuWorldReset = true;
-            resetMenuWorld(minecraft);
-        }
+        // Re-create the menu world every time the title screen loads: the world
+        // accumulates snow while it runs, so a per-session reset is not enough.
+        resetMenuWorld(minecraft);
         Path worldPath = minecraft.gameDirectory.toPath().resolve("saves").resolve(WORLD_FOLDER);
         if (!Files.isDirectory(worldPath)) {
             state = State.FAILED;
