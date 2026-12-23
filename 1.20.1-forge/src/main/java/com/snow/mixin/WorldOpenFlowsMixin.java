@@ -20,9 +20,9 @@ public abstract class WorldOpenFlowsMixin {
     @Inject(method = "createFreshLevel", at = @At("HEAD"))
     private void snow$beforeCreateFreshLevel(String levelName,
                                              net.minecraft.world.level.LevelSettings settings,
-                                             net.minecraft.world.level.storage.WorldOptions options,
+                                             net.minecraft.world.level.levelgen.WorldOptions options,
                                              java.util.function.Function<net.minecraft.core.RegistryAccess,
-                                                     net.minecraft.world.level.dimension.WorldDimensions> dimensions,
+                                                     net.minecraft.world.level.levelgen.WorldDimensions> dimensions,
                                              CallbackInfo callback) {
         MenuWorldController.prepareForWorldLoad("createFreshLevel(" + levelName + ")");
     }
