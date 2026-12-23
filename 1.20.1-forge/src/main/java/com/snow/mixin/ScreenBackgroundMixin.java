@@ -1,5 +1,6 @@
 package com.snow.mixin;
 
+import com.mojang.logging.LogUtils;
 import com.snow.client.MenuWorldController;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -7,6 +8,7 @@ import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.Collections;
@@ -23,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Mixin(Screen.class)
 public abstract class ScreenBackgroundMixin {
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final Set<String> SNOW$SEEN =
             Collections.newSetFromMap(new ConcurrentHashMap<>());
 
@@ -48,7 +51,7 @@ public abstract class ScreenBackgroundMixin {
         String key = ((Object) this).getClass().getSimpleName() + " active="
                 + MenuWorldController.menuWorldActive() + " replace=" + replace;
         if (SNOW$SEEN.add(key)) {
-            System.out.println("[snow] background call on " + key);
+            LOGGER.info("[snow] background call on {}", key);
         }
         return replace;
     }
