@@ -1,5 +1,6 @@
 package com.snow.client;
 
+import com.mojang.logging.LogUtils;
 import com.snow.Constants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -11,6 +12,7 @@ import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import org.slf4j.Logger;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +32,7 @@ import java.nio.file.Path;
 @Mod.EventBusSubscriber(modid = Constants.MODID, value = Dist.CLIENT,
         bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class MenuWorldController {
+    private static final Logger LOGGER = LogUtils.getLogger();
     public static final String WORLD_FOLDER = "snow-menu-world";
     private static final long LOAD_TIMEOUT_MILLIS = 180_000L;
 
@@ -60,6 +63,7 @@ public final class MenuWorldController {
             return;
         }
         event.setCanceled(true);
+        LOGGER.debug("[snow] suppressed screen while loading: {}", target.getClass().getName());
     }
 
     @SubscribeEvent
@@ -73,13 +77,17 @@ public final class MenuWorldController {
                 menuLevel = minecraft.level;
                 minecraft.options.hideGui = true;
                 state = State.ACTIVE;
+                LOGGER.info("[snow] menu world active after {} ms",
+                        System.currentTimeMillis() - loadingStartedAt);
             } else if (System.currentTimeMillis() - loadingStartedAt > LOAD_TIMEOUT_MILLIS) {
                 state = State.FAILED;
+                LOGGER.warn("[snow] menu world load timed out");
             }
         } else if (state == State.ACTIVE && minecraft.level != menuLevel) {
             // The user left the menu world (joined another world or quit): restore the HUD.
             minecraft.options.hideGui = false;
             state = State.FAILED;
+            LOGGER.info("[snow] menu world left - level changed");
         }
     }
 
