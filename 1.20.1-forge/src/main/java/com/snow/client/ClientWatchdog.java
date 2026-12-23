@@ -9,7 +9,6 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 /**
@@ -29,7 +28,6 @@ public final class ClientWatchdog {
     private static final int MAX_FRAMES = 32;
     private static volatile long lastTick = System.currentTimeMillis();
     private static boolean started;
-    private static volatile boolean vsyncDisabled;
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
@@ -81,13 +79,8 @@ public final class ClientWatchdog {
                 }
                 long stuckFor = loading ? now - stuckSince : 0L;
                 boolean loadingHang = stuckFor > SCREEN_MILLIS;
-                if (loadingHang && !vsyncDisabled) {
-                    // GLFW swap buffers can block on macOS while vsync waits on a covered
-                    // window (glfw issue #913) - drop the swap interval during loads.
-                    vsyncDisabled = true;
-                    GLFW.glfwSwapInterval(0);
-                    LOGGER.warn("[snow] loading screen stuck - vsync disabled for the load");
-                }
+                // NOTE: glfwSwapInterval must run on the render thread - calling it from
+                // this watchdog thread throws "Rendersystem called from wrong thread".
                 boolean hanging = stalled > STALL_MILLIS || loadingHang;
                 // While a loading screen is stuck, repeat the dump every interval so a
                 // force-quit at any moment still leaves at least one dump in the log.
