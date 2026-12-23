@@ -60,15 +60,16 @@ public final class MenuWorldController {
             return;
         }
         if (state == State.ACTIVE && target instanceof ProgressScreen) {
-            // A world load is starting: shut the menu world down first so the load
-            // runs in the vanilla state (thread dump showed the render thread stuck
-            // in glfwSwapBuffers during the loading tick loop).
-            LOGGER.info("[snow] world load started - shutting the menu world down");
+            // A world load is starting: close the menu world the vanilla way (server,
+            // connection and level) first, so the load runs in the plain title state.
+            // Thread dumps showed the load never completing while the menu world's
+            // connection was still alive.
+            LOGGER.info("[snow] world load started - closing the menu world first");
             Minecraft minecraft = Minecraft.getInstance();
-            net.minecraft.client.server.IntegratedServer server =
-                    minecraft.getSingleplayerServer();
-            if (server != null) {
-                server.halt(false);
+            try {
+                minecraft.clearLevel();
+            } catch (Throwable failure) {
+                LOGGER.error("[snow] failed to close the menu world", failure);
             }
             minecraft.options.hideGui = false;
             state = State.FAILED;
