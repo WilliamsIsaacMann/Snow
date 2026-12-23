@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerLevel;
 
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.GameRules;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkStatus;
@@ -59,6 +60,13 @@ public final class SnowWorldRules {
     public static void onServerStarted(ServerStartedEvent event) {
         snowy = SnowWorldData.of(event.getServer().overworld()).isSnowy();
         LOGGER.info("[snow] snowy world rules active={}", snowy);
+        if (snowy) {
+            ServerLevel overworld = event.getServer().overworld();
+            overworld.setWeatherParameters(0, 1_000_000, true, false);
+            overworld.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING)
+                    .set(false, event.getServer());
+            LOGGER.info("[snow] snowfall forced on, doMobSpawning disabled");
+        }
     }
 
     @SubscribeEvent
@@ -105,7 +113,7 @@ public final class SnowWorldRules {
             // the sky brightness flicker ("day turning on and off").
             boolean thunder = level.isThundering();
             LOGGER.info("[snow] restarting snowfall (thunder={})", thunder);
-            level.setWeatherParameters(0, 24000, true, thunder);
+            level.setWeatherParameters(0, 1_000_000, true, thunder);
         }
     }
 
@@ -150,9 +158,45 @@ public final class SnowWorldRules {
             if (changed) {
                 chunk.setUnsaved(true);
             }
+            laySnow(level, chunk);
         } catch (Throwable failure) {
             LOGGER.error("[snow] biome replacement failed for chunk {}", chunk.getPos(), failure);
         }
+    }
+
+    /** One snow block above every top block; water surfaces become 5 ice layers. */
+    private static void laySnow(ServerLevel level, ChunkAccess chunk) {
+        int placed = 0;
+        int frozen = 0;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+                int worldX = chunk.getPos().getMinBlockX() + x;
+                int worldZ = chunk.getPos().getMinBlockZ() + z;
+                int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types
+                        .MOTION_BLOCKING, worldX, worldZ);
+                pos.set(worldX, top - 1, worldZ);
+                BlockState state = level.getBlockState(pos);
+                if (state.is(net.minecraft.world.level.block.Blocks.WATER)) {
+                    for (int layer = 0; layer < 5; layer++) {
+                        if (!level.getBlockState(pos)
+                                .is(net.minecraft.world.level.block.Blocks.WATER)) {
+                            break;
+                        }
+                        level.setBlock(pos,
+                                net.minecraft.world.level.block.Blocks.ICE.defaultBlockState(), 2);
+                        frozen++;
+                        pos.move(0, -1, 0);
+                    }
+                } else if (!state.isAir() && level.getBlockState(pos.above()).isAir()) {
+                    level.setBlock(pos.above(), net.minecraft.world.level.block.Blocks.SNOW
+                            .defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 8), 2);
+                    placed++;
+                }
+            }
+        }
+        LOGGER.info("[snow] chunk {} layered: {} snow, {} ice", chunk.getPos(), placed, frozen);
     }
 
     private SnowWorldRules() {
