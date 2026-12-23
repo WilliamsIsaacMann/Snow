@@ -9,15 +9,22 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * Replaces the vanilla dirt / gradient screen background with a dimmed view of
  * the world rendered behind the screen, whenever the menu world is active - so
  * every screen (world list, create world, options, ...) shows the world instead
  * of the Minecraft backdrop texture. The world list always gets the treatment:
  * black while the menu world is still loading, the dimmed world once it is in.
+ * Logs one line per screen class so logs/latest.log shows what was hit.
  */
 @Mixin(Screen.class)
 public abstract class ScreenBackgroundMixin {
+    private static final Set<String> SNOW$SEEN =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     @Inject(method = "renderBackground", at = @At("HEAD"), cancellable = true)
     private void snow$worldBackground(GuiGraphics graphics, CallbackInfo callback) {
@@ -36,8 +43,14 @@ public abstract class ScreenBackgroundMixin {
     }
 
     private boolean replace() {
-        return MenuWorldController.menuWorldActive()
+        boolean replace = MenuWorldController.menuWorldActive()
                 || (Object) this instanceof SelectWorldScreen;
+        String key = ((Object) this).getClass().getSimpleName() + " active="
+                + MenuWorldController.menuWorldActive() + " replace=" + replace;
+        if (SNOW$SEEN.add(key)) {
+            System.out.println("[snow] background call on " + key);
+        }
+        return replace;
     }
 
     private void draw(GuiGraphics graphics) {

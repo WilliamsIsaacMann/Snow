@@ -3,7 +3,6 @@ package com.snow.mixin;
 import com.snow.client.MenuWorldController;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.ImageButton;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -23,15 +22,18 @@ import java.util.List;
  *
  * <p>Render is cancelled at the head and redrawn: the world when it is behind
  * the menu, else black - plus the widget list, and a black cover that hides
- * everything until the menu world has settled, then fades out to reveal the
- * rendered world and the buttons. No logo, splash, version block, Forge
- * notice, copyright line or icon buttons. Buttons keep their original place,
- * size and action; their look comes from {@link ButtonMixin}.</p>
+ * everything (buttons included) until the menu world is actually rendered,
+ * then fades out so world and buttons appear together. No logo, splash,
+ * version block, Forge notice, copyright line or icon buttons. Buttons keep
+ * their original place, size and action; their look comes from
+ * {@link ButtonMixin}.</p>
  */
 @Mixin(TitleScreen.class)
 public abstract class TitleScreenMixin extends Screen {
     private static final long FADE_MILLIS = 1500L;
+    private static final long FAILED_GRACE_MILLIS = 5000L;
     private static long fadeStartedAt = -1L;
+    private static long settledAt = -1L;
 
     protected TitleScreenMixin() {
         super(Component.empty());
@@ -47,7 +49,7 @@ public abstract class TitleScreenMixin extends Screen {
         for (GuiEventListener child : this.children()) {
             if (child instanceof ImageButton) {
                 doomed.add(child);
-            } else if (child instanceof AbstractWidget widget
+            } else if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget
                     && widget.getMessage().getString().startsWith("Copyright")) {
                 doomed.add(child);
             }
@@ -60,31 +62,43 @@ public abstract class TitleScreenMixin extends Screen {
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void snow$renderCustom(GuiGraphics graphics, int mouseX, int mouseY,
                                    float partialTick, CallbackInfo callback) {
-        if (!MenuWorldController.menuWorldActive()) {
+        boolean worldActive = MenuWorldController.menuWorldActive();
+        boolean settled = MenuWorldController.menuWorldSettled();
+        long now = Util.getMillis();
+
+        if (!settled) {
+            settledAt = -1L;
+            fadeStartedAt = -1L;
+        } else if (settledAt < 0L) {
+            settledAt = now;
+        }
+        // The fade only starts once the world is really rendered (or, if the
+        // load failed, a few seconds after giving up) so the buttons fade in
+        // together with the cover instead of appearing instantly.
+        boolean canFade = worldActive
+                || (settled && now - settledAt > FAILED_GRACE_MILLIS);
+        if (!canFade) {
+            fadeStartedAt = -1L;
+        } else if (fadeStartedAt < 0L) {
+            fadeStartedAt = now;
+        }
+
+        if (!worldActive) {
             graphics.fill(0, 0, this.width, this.height, 0xFF000000);
         }
-        boolean settled = MenuWorldController.menuWorldSettled();
-        if (settled) {
-            // Nothing renders before the world is in: no buttons under the cover.
+        if (fadeStartedAt >= 0L) {
             for (GuiEventListener child : this.children()) {
                 if (child instanceof Renderable renderable) {
                     renderable.render(graphics, mouseX, mouseY, partialTick);
                 }
-            }
-        }
-        long now = Util.getMillis();
-        if (!settled) {
-            fadeStartedAt = -1L;
-            graphics.fill(0, 0, this.width, this.height, 0xFF000000);
-        } else {
-            if (fadeStartedAt < 0L) {
-                fadeStartedAt = now;
             }
             float progress = Math.min(1.0f, (now - fadeStartedAt) / (float) FADE_MILLIS);
             int coverAlpha = (int) ((1.0f - progress) * 255.0f);
             if (coverAlpha > 0) {
                 graphics.fill(0, 0, this.width, this.height, coverAlpha << 24);
             }
+        } else {
+            graphics.fill(0, 0, this.width, this.height, 0xFF000000);
         }
         callback.cancel();
     }
