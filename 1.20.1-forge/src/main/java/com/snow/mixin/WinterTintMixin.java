@@ -1,5 +1,6 @@
 package com.snow.mixin;
 
+import com.snow.client.MenuWorldController;
 import com.snow.world.SnowWorldRules;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.core.BlockPos;
@@ -21,10 +22,9 @@ public abstract class WinterTintMixin {
     private static final int WINTER_TINT = 0xD8E4F2;
 
     @Inject(method = "getColor", at = @At("HEAD"), cancellable = true)
-    private void snow$winterTint(BlockState state, Level level,
-                                 BlockPos pos, int tintIndex,
+    private void snow$winterTint(BlockState state, Level level, BlockPos pos,
                                  CallbackInfoReturnable<Integer> callback) {
-        if (tintIndex == 0 && SnowWorldRules.isSnowy()) {
+        if (SnowWorldRules.isSnowy() || MenuWorldController.menuWorldActive()) {
             callback.setReturnValue(WINTER_TINT);
         }
     }
