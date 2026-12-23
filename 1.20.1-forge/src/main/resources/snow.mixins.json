@@ -5,9 +5,9 @@
   "mixins": [],
   "client": [
     "ButtonMixin",
-    "GuiGraphicsTraceMixin",
     "MusicManagerMixin",
     "ScreenBackgroundMixin",
+    "SelectionListBackgroundMixin",
     "TitleScreenMixin"
   ],
   "minVersion": "0.8",

@@ -1,5 +1,6 @@
 package com.snow.mixin;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.snow.client.MenuWorldController;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
@@ -83,22 +84,28 @@ public abstract class TitleScreenMixin extends Screen {
             fadeStartedAt = now;
         }
 
+        float reveal = 0.0f;
+        if (fadeStartedAt >= 0L) {
+            reveal = Math.min(1.0f, (now - fadeStartedAt) / (float) FADE_MILLIS);
+        }
+
         if (!worldActive) {
             graphics.fill(0, 0, this.width, this.height, 0xFF000000);
+        } else if (reveal < 1.0f) {
+            // Cover the rendered world first; the widgets are faded in on top of
+            // it through the shader alpha, so they can never appear instantly.
+            graphics.fill(0, 0, this.width, this.height,
+                    ((int) ((1.0f - reveal) * 255.0f)) << 24);
         }
-        if (fadeStartedAt >= 0L) {
+        if (reveal > 0.0f) {
+            RenderSystem.enableBlend();
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, reveal);
             for (GuiEventListener child : this.children()) {
                 if (child instanceof Renderable renderable) {
                     renderable.render(graphics, mouseX, mouseY, partialTick);
                 }
             }
-            float progress = Math.min(1.0f, (now - fadeStartedAt) / (float) FADE_MILLIS);
-            int coverAlpha = (int) ((1.0f - progress) * 255.0f);
-            if (coverAlpha > 0) {
-                graphics.fill(0, 0, this.width, this.height, coverAlpha << 24);
-            }
-        } else {
-            graphics.fill(0, 0, this.width, this.height, 0xFF000000);
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         }
         callback.cancel();
     }
