@@ -63,7 +63,7 @@ public final class MenuWorldController {
             return;
         }
         event.setCanceled(true);
-        LOGGER.debug("[snow] suppressed screen while loading: {}", target.getClass().getName());
+        LOGGER.info("[snow] suppressed screen while loading: {}", target.getClass().getName());
     }
 
     @SubscribeEvent

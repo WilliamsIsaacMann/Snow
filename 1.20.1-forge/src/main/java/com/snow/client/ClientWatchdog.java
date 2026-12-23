@@ -24,7 +24,7 @@ public final class ClientWatchdog {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final long STALL_MILLIS = 30_000L;
     private static final long DUMP_INTERVAL_MILLIS = 60_000L;
-    private static final long SCREEN_MILLIS = 20_000L;
+    private static final long SCREEN_MILLIS = 10_000L;
     private static volatile long lastTick = System.currentTimeMillis();
     private static boolean started;
 
@@ -77,8 +77,12 @@ public final class ClientWatchdog {
                     stuckSince = now;
                 }
                 long stuckFor = loading ? now - stuckSince : 0L;
-                boolean hanging = stalled > STALL_MILLIS || stuckFor > SCREEN_MILLIS;
-                if (hanging && now - lastDump > DUMP_INTERVAL_MILLIS) {
+                boolean loadingHang = stuckFor > SCREEN_MILLIS;
+                boolean hanging = stalled > STALL_MILLIS || loadingHang;
+                // While a loading screen is stuck, repeat the dump every interval so a
+                // force-quit at any moment still leaves at least one dump in the log.
+                long interval = loadingHang ? SCREEN_MILLIS : DUMP_INTERVAL_MILLIS;
+                if (hanging && now - lastDump > interval) {
                     lastDump = now;
                     LOGGER.error("[snow] client stuck (no tick {} ms, screen {} for {} ms)"
                             + " - dumping threads", stalled, screen, stuckFor);
