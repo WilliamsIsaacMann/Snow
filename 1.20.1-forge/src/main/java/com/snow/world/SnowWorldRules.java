@@ -12,8 +12,7 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.living.FinalizeSpawnEvent;
-import net.minecraftforge.event.entity.living.LivingSpawnEvent;
+import net.minecraftforge.event.entity.living.MobSpawnEvent;
 import net.minecraftforge.event.level.ChunkEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -65,14 +64,14 @@ public final class SnowWorldRules {
     }
 
     @SubscribeEvent
-    public static void onCheckSpawn(LivingSpawnEvent.CheckSpawn event) {
-        if (snowy && event.getLevel() instanceof ServerLevel) {
+    public static void onSpawnPlacement(MobSpawnEvent.SpawnPlacementCheck event) {
+        if (snowy) {
             event.setResult(Event.Result.DENY);
         }
     }
 
     @SubscribeEvent
-    public static void onFinalizeSpawn(FinalizeSpawnEvent event) {
+    public static void onFinalizeSpawn(MobSpawnEvent.FinalizeSpawn event) {
         if (!snowy) {
             return;
         }
