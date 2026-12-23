@@ -11,6 +11,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import com.snow.mixin.SectionBiomeAccessor;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.MobSpawnEvent;
 import net.minecraftforge.event.level.ChunkEvent;
@@ -118,7 +119,8 @@ public final class SnowWorldRules {
             if (section == null) {
                 continue;
             }
-            PalettedContainer<Holder<Biome>> biomes = section.getBiomes();
+            PalettedContainer<Holder<Biome>> biomes =
+                    ((SectionBiomeAccessor) (Object) section).snow$getBiomes();
             for (int x = 0; x < 4; x++) {
                 for (int y = 0; y < 4; y++) {
                     for (int z = 0; z < 4; z++) {
