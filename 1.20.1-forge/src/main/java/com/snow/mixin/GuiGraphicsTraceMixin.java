@@ -26,7 +26,7 @@ public abstract class GuiGraphicsTraceMixin {
     private static final Set<String> SNOW$SEEN =
             Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-    @Inject(method = "a(Lnet/minecraft/resources/ResourceLocation;IIFFIIII)V",
+    @Inject(method = "blit(Lnet/minecraft/resources/ResourceLocation;IIFFIIII)V",
             at = @At("HEAD"))
     private void snow$traceBlit9(ResourceLocation texture, int x, int y, float u, float v,
                                  int width, int height, int textureWidth, int textureHeight,
@@ -34,7 +34,7 @@ public abstract class GuiGraphicsTraceMixin {
         snow$log(texture);
     }
 
-    @Inject(method = "a(Lnet/minecraft/resources/ResourceLocation;IIIFFIIII)V",
+    @Inject(method = "blit(Lnet/minecraft/resources/ResourceLocation;IIIFFIIII)V",
             at = @At("HEAD"))
     private void snow$traceBlit10(ResourceLocation texture, int x, int y, int blitOffset,
                                   float u, float v, int width, int height,
@@ -42,7 +42,7 @@ public abstract class GuiGraphicsTraceMixin {
         snow$log(texture);
     }
 
-    @Inject(method = "a(Lnet/minecraft/resources/ResourceLocation;IIIIII)V",
+    @Inject(method = "blit(Lnet/minecraft/resources/ResourceLocation;IIIIII)V",
             at = @At("HEAD"))
     private void snow$traceBlit7(ResourceLocation texture, int x, int y, int u, int v,
                                  int width, int height, CallbackInfo callback) {
