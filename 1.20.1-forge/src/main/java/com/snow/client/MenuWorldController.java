@@ -65,26 +65,22 @@ public final class MenuWorldController {
         if (state == State.ACTIVE
                 && (target instanceof ProgressScreen
                 || target instanceof net.minecraft.client.gui.screens.worldselection.CreateWorldScreen)) {
-            // A world load is starting: close the menu world the vanilla way (server,
-            // connection and level) first, so the load runs in the plain title state.
-            // Thread dumps showed the load never completing while the menu world's
-            // connection was still alive.
-            LOGGER.info("[snow] world load started - closing the menu world first");
+            // Intercept the world action: close the menu world FIRST (synchronously,
+            // in the normal client loop), then let the creation/join proceed in the
+            // plain vanilla state.
+            LOGGER.info("[snow] world action intercepted ({}) - closing the menu world",
+                    target.getClass().getSimpleName());
             Minecraft minecraft = Minecraft.getInstance();
             // Set the state FIRST: clearLevel opens screens, which fire this event
             // again - without this it recursed thousands of levels deep.
             state = State.FAILED;
             minecraft.options.hideGui = false;
-            // Deferred to the next tick: running clearLevel inside a screen-opening
-            // chain scrambles the world-load sequence (it opens screens itself).
-            minecraft.tell(() -> {
-                try {
-                    LOGGER.info("[snow] closing the menu world (deferred)");
-                    minecraft.clearLevel();
-                } catch (Throwable failure) {
-                    LOGGER.error("[snow] failed to close the menu world", failure);
-                }
-            });
+            try {
+                minecraft.clearLevel();
+                LOGGER.info("[snow] menu world closed - world creation can proceed");
+            } catch (Throwable failure) {
+                LOGGER.error("[snow] failed to close the menu world", failure);
+            }
             return;
         }
         if (state != State.LOADING) {
