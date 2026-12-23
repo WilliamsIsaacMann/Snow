@@ -1,4 +1,4 @@
-package com.snow.client;
+package com.snow.menu;
 
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;

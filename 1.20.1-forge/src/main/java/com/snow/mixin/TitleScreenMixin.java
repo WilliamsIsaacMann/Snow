@@ -1,7 +1,7 @@
 package com.snow.mixin;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.snow.client.MenuWorldController;
+import com.snow.menu.MenuWorldController;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.ImageButton;

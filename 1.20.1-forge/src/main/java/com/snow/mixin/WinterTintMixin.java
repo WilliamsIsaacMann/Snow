@@ -1,6 +1,6 @@
 package com.snow.mixin;
 
-import com.snow.client.MenuWorldController;
+import com.snow.menu.MenuWorldController;
 import com.snow.world.SnowWorldRules;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.core.BlockPos;

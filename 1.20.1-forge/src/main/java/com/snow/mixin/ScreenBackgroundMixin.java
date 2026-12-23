@@ -1,7 +1,7 @@
 package com.snow.mixin;
 
 import com.mojang.logging.LogUtils;
-import com.snow.client.MenuWorldController;
+import com.snow.menu.MenuWorldController;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
