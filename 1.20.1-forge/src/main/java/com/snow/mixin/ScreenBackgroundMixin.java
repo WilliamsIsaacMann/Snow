@@ -5,6 +5,7 @@ import com.snow.client.MenuWorldController;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -61,8 +62,9 @@ public abstract class ScreenBackgroundMixin {
     }
 
     private boolean replace() {
-        boolean replace = MenuWorldController.menuWorldActive()
-                || (Object) this instanceof SelectWorldScreen;
+        boolean always = (Object) this instanceof SelectWorldScreen
+                || (Object) this instanceof JoinMultiplayerScreen;
+        boolean replace = MenuWorldController.menuWorldActive() || always;
         String key = ((Object) this).getClass().getSimpleName() + " active="
                 + MenuWorldController.menuWorldActive() + " replace=" + replace;
         if (SNOW$SEEN.add(key)) {

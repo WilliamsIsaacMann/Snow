@@ -5,6 +5,7 @@
   "mixins": [],
   "client": [
     "ButtonMixin",
+    "ButtonSoundMixin",
     "MusicManagerMixin",
     "ScreenBackgroundMixin",
     "SelectionListBackgroundMixin",
