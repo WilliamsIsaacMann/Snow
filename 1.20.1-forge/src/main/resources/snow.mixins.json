@@ -6,6 +6,7 @@
   "client": [
     "ButtonMixin",
     "ButtonSoundMixin",
+    "MinecraftWorldLoadMixin",
     "MusicManagerMixin",
     "ScreenBackgroundMixin",
     "SelectionListBackgroundMixin",

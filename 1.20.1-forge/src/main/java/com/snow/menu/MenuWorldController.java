@@ -93,13 +93,62 @@ public final class MenuWorldController {
                 LOGGER.warn("[snow] menu world load timed out");
             }
         } else if (state == State.ACTIVE && minecraft.level != menuLevel) {
-            // The user left the menu world (joined another world or created one):
-            // vanilla's own createLevel/clearLevel disconnect handled the old level;
-            // just restore the HUD and let the title screen rebuild the menu world.
+            // Left the menu world through a path that does not go through
+            // doWorldLoad (for example joining a multiplayer server): disable it
+            // the same way as beforeWorldLoad - close the old connection so the
+            // integrated server halts, restore the HUD, let the title rebuild it.
+            ClientLevel leaving = menuLevel;
+            menuLevel = null;
             minecraft.options.hideGui = false;
             state = State.FAILED;
             retryAllowed = true;
-            LOGGER.info("[snow] menu world left - level changed");
+            if (leaving != null) {
+                try {
+                    leaving.disconnect();
+                } catch (Throwable failure) {
+                    LOGGER.error("[snow] failed to disconnect the menu world", failure);
+                }
+            }
+            LOGGER.info("[snow] menu world left - old connection disconnected, HUD restored");
+        }
+    }
+
+    /**
+     * Called at HEAD of {@code Minecraft.doWorldLoad} - the single entry point for
+     * creating a new world or loading an existing singleplayer world, right before
+     * vanilla's {@code clearLevel()} tears the old level down.
+     *
+     * <p>The title screen keeps a real menu world running behind it. Vanilla's
+     * world-load path never disconnects that old connection: {@code clearLevel(Screen)}
+     * only closes the packet listener and then waits forever for the integrated
+     * server to shut down (observed as "client stuck" on the loading screen).
+     * PauseScreen's "Save and Quit to Title" calls {@code minecraft.level.disconnect()}
+     * first - closing the channel makes the server's packet listener call
+     * {@code halt(false)}. We do exactly that here, and ONLY when the active level is
+     * our menu world, so normal worlds are never touched.</p>
+     */
+    public static void beforeWorldLoad(Minecraft minecraft, String levelId, boolean freshWorld) {
+        try {
+            if (state != State.ACTIVE || minecraft.level == null || minecraft.level != menuLevel) {
+                return;
+            }
+            LOGGER.info("[snow] disabling the menu world before loading '{}' (freshWorld={})",
+                    levelId, freshWorld);
+            // Leave ACTIVE first: load screens of the real world must not be
+            // suppressed and no tick may restart the menu world while we switch.
+            state = State.FAILED;
+            retryAllowed = true;
+            minecraft.options.hideGui = false;
+            ClientLevel leaving = menuLevel;
+            menuLevel = null;
+            // Same call vanilla PauseScreen "Save and Quit to Title" makes: closes
+            // the client connection so the integrated server logs the player out
+            // and halts. Vanilla clearLevel() then sees isShutdown() come true.
+            leaving.disconnect();
+            LOGGER.info("[snow] menu world disabled - connection closed, loading '{}'", levelId);
+        } catch (Throwable failure) {
+            LOGGER.error("[snow] failed to disable the menu world before loading '{}'",
+                    levelId, failure);
         }
     }
 
