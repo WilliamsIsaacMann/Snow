@@ -7,6 +7,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
 import net.minecraftforge.registries.DeferredRegister;
 
@@ -34,6 +36,13 @@ public final class SnowWorldGen {
             DeferredRegister.create(Registries.BIOME_SOURCE, NAMESPACE);
     static {
         BIOME_SOURCES.register("forest_patch", () -> SnowForestBiomeSource.CODEC);
+    }
+
+    /** Custom worldgen feature {@code snow:snow_cover} (registered on the mod bus by SnowMod). */
+    public static final DeferredRegister<Feature<?>> FEATURES =
+            DeferredRegister.create(Registries.FEATURE, NAMESPACE);
+    static {
+        FEATURES.register("snow_cover", () -> new SnowCoverFeature(NoneFeatureConfiguration.CODEC));
     }
 
     private SnowWorldGen() {

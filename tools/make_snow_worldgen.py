@@ -5,7 +5,7 @@ Everything lives under 1.20.1-forge/src/main/resources/data/:
   snow/worldgen/noise_settings/snowy_wilderness.json   (terrain shape + surface rules)
   snow/worldgen/world_preset/snowy_wilderness.json      (dimensions: custom overworld + vanilla nether/end)
   snow/worldgen/biome/{snow_fields,spruce_forest,dense_spruce_forest}.json
-  snow/worldgen/placed_feature/{spruce_forest_trees,dense_spruce_forest_trees}.json
+  snow/worldgen/placed_feature/{spruce_forest_trees,dense_spruce_forest_trees,snow_cover}.json
   minecraft/tags/worldgen/world_preset/normal.json      (adds our preset to the world-type list)
 
 The terrain is a gentle 2D field surface (no 3D cave noise; default fluid is air, carvers are
@@ -24,9 +24,11 @@ IMPORTANT: features shared between biomes must appear in the SAME relative order
 biome's feature list or vanilla FeatureSorter throws "Feature order cycle found" while
 generating the first chunk. Currently every biome lists only its own tree feature (no shared
 placed features at all), so no cycle is possible.
-Only default snow types are placed at generation time - the 4 initial snow layers and the later
-accumulation are applied by com.snow.worldgen.SnowAccumulator so oak/spruce trees are never
-blocked during chunk generation.
+STATIC SNOW COVER IS WORLDGEN: the custom feature `snow:snow_cover` runs at step 10
+(TOP_LAYER_MODIFICATION, after trees) in every biome and places, on top of every exposed solid
+block and leaf block, one SNOW_BLOCK followed by one SNOW layer (layers=1). Dynamic accumulation
+is disabled by default (`accumulationEnabled=false` in config); SnowAccumulator only keeps a
+dressing pass for already-generated chunks.
 
 This script only writes JSON resources; it is safe to re-run (deterministic output).
 Usage: python3 Snow/tools/make_snow_worldgen.py
@@ -187,6 +189,9 @@ NOISE_SETTINGS = {
 def biome(features_step9: list[str]) -> dict:
     features: list[list[str]] = [[] for _ in range(11)]
     features[9] = features_step9
+    # Step 10 = TOP_LAYER_MODIFICATION, runs after VEGETAL_DECORATION (trees): every exposed
+    # block/leaf gets one SNOW_BLOCK with one SNOW layer on top (com.snow.worldgen.SnowCoverFeature).
+    features[10] = ["snow:snow_cover"]
     return {
         "carvers": {"air": []},
         "creature_spawn_probability": 0.0,
@@ -242,6 +247,14 @@ def placed_trees(feature: str, distribution: list[tuple[int, int]]) -> dict:
 SPRUCE_FOREST_TREES = placed_trees("minecraft:trees_taiga", [(4, 3), (5, 4), (6, 3)])
 DENSE_SPRUCE_FOREST_TREES = placed_trees("minecraft:trees_old_growth_spruce_taiga", [(8, 2), (9, 3), (10, 2)])
 
+# Runs once per chunk at step 10 (after trees), like vanilla freeze_top_layer.
+SNOW_COVER = {
+    "feature": "snow:snow_cover",
+    "placement": [
+        {"type": "minecraft:biome"},
+    ],
+}
+
 # --------------------------------------------------------------------------- world preset
 VANILLA_NETHER = {
     "type": "minecraft:the_nether",
@@ -294,6 +307,7 @@ def main() -> None:
     write_json(DATA / "snow/worldgen/biome/dense_spruce_forest.json", DENSE_SPRUCE_FOREST)
     write_json(DATA / "snow/worldgen/placed_feature/spruce_forest_trees.json", SPRUCE_FOREST_TREES)
     write_json(DATA / "snow/worldgen/placed_feature/dense_spruce_forest_trees.json", DENSE_SPRUCE_FOREST_TREES)
+    write_json(DATA / "snow/worldgen/placed_feature/snow_cover.json", SNOW_COVER)
     # add our preset to the normal world type selector without replacing vanilla presets
     write_json(
         DATA / "minecraft/tags/worldgen/world_preset/normal.json",

@@ -25,7 +25,9 @@
     [
       "snow:dense_spruce_forest_trees"
     ],
-    []
+    [
+      "snow:snow_cover"
+    ]
   ],
   "has_precipitation": true,
   "spawn_costs": {},

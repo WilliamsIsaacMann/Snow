@@ -1,0 +1,8 @@
+{
+  "feature": "snow:snow_cover",
+  "placement": [
+    {
+      "type": "minecraft:biome"
+    }
+  ]
+}

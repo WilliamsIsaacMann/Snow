@@ -109,8 +109,9 @@ public final class SnowWorldRules {
         if (snowy) {
             SnowWeather.begin(overworld, "server started");
             overworld.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
-            LOGGER.info("[snow] Snow world rules ACTIVE: always snowing (light/heavy), snow accumulation, "
-                    + "mob spawning blocked from the root");
+            LOGGER.info("[snow] Snow world rules ACTIVE: always snowing (light/heavy), static snow cover, "
+                    + "dynamic accumulation {}, mob spawning blocked from the root",
+                    SnowWorldConfig.get().accumulationEnabled ? "ON" : "OFF (disabled)");
         } else {
             LOGGER.info("[snow] Snow world rules OFF for this world (not a Snow-generated world)");
         }
@@ -160,7 +161,7 @@ public final class SnowWorldRules {
             if (tickCounter % 20 == 0) {
                 SnowAccumulator.dressAroundPlayers(level);
             }
-            if (tickCounter % config.accumulationIntervalTicks == 0) {
+            if (config.accumulationEnabled && tickCounter % config.accumulationIntervalTicks == 0) {
                 SnowAccumulator.accumulateAroundPlayers(level);
             }
         } catch (Throwable failure) {

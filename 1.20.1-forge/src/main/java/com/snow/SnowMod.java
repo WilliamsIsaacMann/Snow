@@ -8,13 +8,15 @@ import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
  * Entry point for Snow, a client-side mood mod.
  *
  * <p>Visual changes live behind {@code snow.mixins.json}'s client section, so a dedicated
- * server never touches the rendering classes. The only registry entry is the custom
- * {@code snow:forest_patch} biome source codec used by the custom Snow world generation
- * ({@link SnowWorldGen#BIOME_SOURCES}).</p>
+ * server never touches the rendering classes. The registry entries are the custom
+ * {@code snow:forest_patch} biome source codec ({@link SnowWorldGen#BIOME_SOURCES}) and the
+ * {@code snow:snow_cover} worldgen feature ({@link SnowWorldGen#FEATURES}) used by the custom
+ * Snow world generation.</p>
  */
 @Mod(Constants.MODID)
 public final class SnowMod {
     public SnowMod() {
         SnowWorldGen.BIOME_SOURCES.register(FMLJavaModLoadingContext.get().getModEventBus());
+        SnowWorldGen.FEATURES.register(FMLJavaModLoadingContext.get().getModEventBus());
     }
 }

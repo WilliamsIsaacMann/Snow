@@ -10,22 +10,24 @@ import java.nio.file.Path;
 
 /**
  * Tunables for the Snow custom world generation section, loaded once per server start from
- * {@code config/snow-world.json}. Defaults match the requested look:
- * 4 snow layers above grass, slow random accumulation across all rendered chunks growing to at
- * most 20 blocks, light/heavy snowfall phases. Only worlds marked as Snow-generated use these
- * values.
+ * {@code config/snow-world.json}. Defaults match the requested look: one full snow block plus
+ * one snow layer on top of every exposed block/leaf (placed at worldgen), dynamic snow
+ * accumulation DISABLED by default, light/heavy snowfall phases. Only worlds marked as
+ * Snow-generated use these values.
  */
 public final class SnowWorldConfig {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static volatile SnowWorldConfig current = new SnowWorldConfig();
 
-    /** Version of the config schema; older files are migrated to the new slow defaults. */
-    public static final int CURRENT_VERSION = 2;
+    /** Version of the config schema; older files are migrated to the new defaults. */
+    public static final int CURRENT_VERSION = 3;
     public int configVersion = CURRENT_VERSION;
 
-    /** Initial snow layers placed above every grass block (1..8). */
-    public int initialSnowLayers = 4;
+    /** Dynamic snow accumulation is OFF by default; the static look comes from worldgen. */
+    public boolean accumulationEnabled = false;
+    /** Snow layers placed above each generated snow block (default 1 = a single thin layer). */
+    public int initialSnowLayers = 1;
     /** Maximum snow pile height in blocks (one snow block = 8 layers). */
     public int maxSnowBlocks = 20;
     /** Columns with fewer layers than this are never grown. */
@@ -69,11 +71,15 @@ public final class SnowWorldConfig {
                     loaded = parsed;
                 }
                 if (loaded.configVersion < CURRENT_VERSION) {
-                    // Older configs used the fast radius-based accumulation (96 columns per
-                    // pass around each player). Move them to the new slow all-chunks defaults.
+                    if (loaded.configVersion < 2) {
+                        // v1: radius-based 96-column sweep around each player.
+                        loaded.accumulationIntervalTicks = 20;
+                        loaded.accumulationAttemptsPerInterval = 1;
+                    }
+                    // v2 -> v3: static worldgen cover (snow block + 1 layer), accumulation OFF.
+                    loaded.accumulationEnabled = false;
+                    loaded.initialSnowLayers = 1;
                     loaded.configVersion = CURRENT_VERSION;
-                    loaded.accumulationIntervalTicks = 20;
-                    loaded.accumulationAttemptsPerInterval = 1;
                     migrated = true;
                     writeFile = true;
                 }
@@ -88,12 +94,12 @@ public final class SnowWorldConfig {
                 Files.writeString(file, GSON.toJson(loaded));
             }
             if (migrated) {
-                LOGGER.info("[snow] migrated old world config to version {} (slow random accumulation)", CURRENT_VERSION);
+                LOGGER.info("[snow] migrated old world config to version {} (static snow block+layer cover, accumulation OFF)", CURRENT_VERSION);
             }
-            LOGGER.info("[snow] world config loaded: initialLayers={} maxSnowBlocks={} accumulationInterval={} "
-                            + "attemptsPerPass={} lightTicks={}-{} heavyTicks={}-{}",
-                    loaded.initialSnowLayers, loaded.maxSnowBlocks, loaded.accumulationIntervalTicks,
-                    loaded.accumulationAttemptsPerInterval,
+            LOGGER.info("[snow] world config loaded: initialLayers={} maxSnowBlocks={} accumulationEnabled={} "
+                            + "accumulationInterval={} attemptsPerPass={} lightTicks={}-{} heavyTicks={}-{}",
+                    loaded.initialSnowLayers, loaded.maxSnowBlocks, loaded.accumulationEnabled,
+                    loaded.accumulationIntervalTicks, loaded.accumulationAttemptsPerInterval,
                     loaded.lightSnowMinTicks, loaded.lightSnowMaxTicks,
                     loaded.heavySnowMinTicks, loaded.heavySnowMaxTicks);
         } catch (Throwable failure) {

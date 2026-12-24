@@ -97,10 +97,15 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
   - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
     (`dense_spruce_forest_trees`).
-  **Trees are the only features**: the grass/fern/flower features (`patch_grass_taiga_2`,
+  **Trees are the only decidous feature**: the grass/fern/flower features (`patch_grass_taiga_2`,
   `patch_large_fern`, `flower_default`) were removed from every biome so no plants spawn at
-  all, and `SnowAccumulator` additionally replaces any plant left in an already-generated
-  chunk (including both halves of tall plants) with snow cover.
+  all, and `SnowAccumulator` additionally removes any plant left in an already-generated chunk.
+  Every biome also lists the worldgen placed feature `snow:snow_cover` at step 10
+  (`TOP_LAYER_MODIFICATION`, after trees): the custom `SnowCoverFeature` walks each chunk
+  column top-down and on top of **every exposed solid block - ground, tree leaves, logs,
+  whatever -** places one full **snow block** followed by **one snow layer** (`layers=1`).
+  The snow block itself is therefore covered by a snow layer and the ground under a canopy
+  gets the same treatment because its block above is air.
   All three have empty `spawners`/`carvers`, `creature_spawn_probability: 0`, temperature
   -0.5 and white `grass_color`/`foliage_color` so grass and tinted plants render pure white.
   The sky is clear blue (`sky_color: 0x87CEEB`, `fog_color: 0xC9DDFF`) and
@@ -115,20 +120,19 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   area is dressed.
 - **Snow weather** (`SnowWeather`): always snowing - rain kept on (never thunder) and cycled
   between LIGHT and HEAVY snowfall phases. HEAVY adds extra snowflake particles around players
-  and doubles accumulation speed.
-- **Snow cover/accumulation** (`SnowAccumulator`): every grass column in a seen chunk gets
-  **4 snow layers by default**. Columns below trees are covered too: the dressing scan skips
-  leaves/logs/plants to find the real ground, replaces the grass/ground block under a tree
-  with a snow block and replaces plants there with the initial layers, so nothing stays bare
-  under trunks or canopies. Every other plant in the chunk is also replaced by snow layers
-  (no grass/fern/flower survives). Accumulation is deliberately **slow and spread randomly
-  across all rendered chunks**: once per `accumulationIntervalTicks` (default 20 ticks) a
-  single random rendered chunk (server view distance around a random player) and one random
-  column in it are checked; if that block fails the growth condition the attempt simply
-  fails and no further block is checked in that pass. Heavy snow doubles the attempts. A snow
-  layer grows by one (starting once a column has 3+ layers), 8 layers become a snow block with
-  fresh snow on top, up to a maximum of **20 blocks**; under-canopy snow columns keep growing
-  as well (the scan ignores tree parts).
+  (and doubles accumulation attempts if accumulation is enabled).
+- **Static snow cover** (`SnowCoverFeature` at worldgen + `SnowAccumulator` dressing pass):
+  one snow block + one snow layer on top of every exposed block and leaf block, generated with
+  the terrain. For chunks that already existed, the dressing pass applies the same rule
+  top-down (removing plants, replacing ground under trunks/leaves with a snow block, and
+  upgrading the old thin snow layer on grass to a snow block + layer).
+- **Dynamic accumulation is DISABLED by default** (`accumulationEnabled: false` in config).
+  If re-enabled it is slow and random across all rendered chunks: once per
+  `accumulationIntervalTicks` (default 20 ticks) a single random rendered chunk (server view
+  distance around a random player) and one random column in it are checked; if that block
+  fails the growth condition the pass stops immediately. Heavy snow doubles the attempts. A
+  snow layer grows by one (starting once a column has 3+ layers), 8 layers become a snow block
+  with fresh snow on top, up to a maximum of **20 blocks**.
 - **Mob spawning blocked at the root** (`SnowWorldRules`): biome spawners empty +
   `creature_spawn_probability: 0`, noise settings `disable_mob_generation: true`,
   `doMobSpawning` false, plus `MobSpawnEvent.SpawnPlacementCheck`/`FinalizeSpawn` and
@@ -146,10 +150,11 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   the pure-white plant/leaf overrides skipped). Block colour tints can only multiply, so a
   texture pass is the only way to pale all stone/dirt/wood blocks. Like the white overrides,
   the pale textures are mod-wide assets.
-- **Config** `config/snow-world.json` (written with defaults on first run; old v1 configs are
-  migrated and rewritten automatically) tunes initial layers, max snow blocks,
-  `accumulationIntervalTicks` (default 20), `accumulationAttemptsPerInterval` (default 1, heavy
-  doubles it), light/heavy phase lengths, heavy particle count and the ice tint channels.
+- **Config** `config/snow-world.json` (v3, written with defaults on first run; older configs
+  are migrated and rewritten automatically) always starts with `accumulationEnabled: false` and
+  `initialSnowLayers: 1`; it also tunes max snow blocks, `accumulationIntervalTicks` (default
+  20), `accumulationAttemptsPerInterval` (default 1, heavy doubles it), light/heavy phase
+  lengths, heavy particle count and the ice tint channels.
 
 ## Logging (mandatory convention)
 
