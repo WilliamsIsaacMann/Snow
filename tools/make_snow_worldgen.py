@@ -9,8 +9,17 @@ Everything lives under 1.20.1-forge/src/main/resources/data/:
   minecraft/tags/worldgen/world_preset/normal.json      (adds our preset to the world-type list)
 
 The terrain is a gentle 2D field surface (no 3D cave noise; default fluid is air, carvers are
-empty and aquifers/ore veins are off) with three biomes split only on the humidity (vegetation)
-noise so forests form organic patches: snow fields, spruce forest, dense old-growth spruce core.
+empty and aquifers/ore veins are off). The biome source is our own codec-backed
+`com.snow.worldgen.SnowForestBiomeSource` (`snow:forest_patch`): it splits the humidity
+(vegetation) noise, nudged by the weirdness noise, into organic patches of snow fields, spruce
+forest and a dense old-growth spruce core. It is a custom BiomeSource rather than vanilla
+`multi_noise` with an explicit list because vanilla marks explicit multi-noise lists as
+experimental (the "Experimental Features" warning screen).
+
+IMPORTANT: features shared between biomes must appear in the SAME relative order in every
+biome's feature list or vanilla FeatureSorter throws "Feature order cycle found" while
+generating the first chunk. Global order used here: trees -> patch_grass_taiga_2 ->
+patch_large_fern -> flower_default.
 Only default snow types are placed at generation time - the 4 initial snow layers and the later
 accumulation are applied by com.snow.worldgen.SnowAccumulator so oak/spruce trees are never
 blocked during chunk generation.
@@ -206,9 +215,13 @@ SPRUCE_FOREST = biome([
     "minecraft:flower_default",
 ])
 DENSE_SPRUCE_FOREST = biome([
+    # FEATURE ORDER INVARIANT: features shared between biomes must appear in the same
+    # relative order in all of them - otherwise vanilla FeatureSorter throws
+    # "Feature order cycle found" while generating the first chunk. Global order:
+    # trees -> patch_grass_taiga_2 -> patch_large_fern -> flower_default.
     "snow:dense_spruce_forest_trees",
-    "minecraft:patch_large_fern",
     "minecraft:patch_grass_taiga_2",
+    "minecraft:patch_large_fern",
 ])
 
 # --------------------------------------------------------------------------- placed features
@@ -234,25 +247,7 @@ def placed_trees(feature: str, distribution: list[tuple[int, int]]) -> dict:
 SPRUCE_FOREST_TREES = placed_trees("minecraft:trees_taiga", [(4, 3), (5, 4), (6, 3)])
 DENSE_SPRUCE_FOREST_TREES = placed_trees("minecraft:trees_old_growth_spruce_taiga", [(8, 2), (9, 3), (10, 2)])
 
-# --------------------------------------------------------------------------- multi-noise parameters
-def params(humidity: list[float]) -> dict:
-    return {
-        "temperature": [-1.0, 1.0],
-        "humidity": humidity,
-        "continentalness": [-1.0, 1.0],
-        "erosion": [-1.0, 1.0],
-        "depth": [-1.0, 1.0],
-        "weirdness": [-1.0, 1.0],
-        "offset": 0.0,
-    }
-
-
-MULTI_NOISE_BIOMES = [
-    {"biome": "snow:snow_fields", "parameters": params([-1.0, -0.08])},
-    {"biome": "snow:spruce_forest", "parameters": params([-0.08, 0.3])},
-    {"biome": "snow:dense_spruce_forest", "parameters": params([0.3, 1.0])},
-]
-
+# --------------------------------------------------------------------------- world preset
 VANILLA_NETHER = {
     "type": "minecraft:the_nether",
     "generator": {
@@ -276,7 +271,17 @@ WORLD_PRESET = {
             "type": "minecraft:overworld",
             "generator": {
                 "type": "minecraft:noise",
-                "biome_source": {"type": "minecraft:multi_noise", "biomes": MULTI_NOISE_BIOMES},
+                # Custom BiomeSource (com.snow.worldgen.SnowForestBiomeSource): splits the
+                # humidity noise into fields / forest / dense forest with ragged edges. A
+                # custom source (instead of multi_noise with an explicit list) keeps the world
+                # Lifecycle.stable() - vanilla treats explicit multi-noise lists as
+                # experimental and pops the "Experimental Features" screen on world create.
+                "biome_source": {
+                    "type": "snow:forest_patch",
+                    "fields_biome": "snow:snow_fields",
+                    "forest_biome": "snow:spruce_forest",
+                    "dense_forest_biome": "snow:dense_spruce_forest",
+                },
                 "settings": "snow:snowy_wilderness",
             },
         },

@@ -1,11 +1,14 @@
 package com.snow.worldgen;
 
+import com.mojang.serialization.Codec;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
+import net.minecraftforge.registries.DeferredRegister;
 
 /**
  * Registry keys of the custom Snow world generation (see {@code data/snow/} and
@@ -25,6 +28,13 @@ public final class SnowWorldGen {
             Registries.BIOME, new ResourceLocation(NAMESPACE, "spruce_forest"));
     public static final ResourceKey<Biome> DENSE_SPRUCE_FOREST = ResourceKey.create(
             Registries.BIOME, new ResourceLocation(NAMESPACE, "dense_spruce_forest"));
+
+    /** Custom biome source codec {@code snow:forest_patch} (registered on the mod bus by SnowMod). */
+    public static final DeferredRegister<Codec<? extends BiomeSource>> BIOME_SOURCES =
+            DeferredRegister.create(Registries.BIOME_SOURCE, NAMESPACE);
+    static {
+        BIOME_SOURCES.register("forest_patch", () -> SnowForestBiomeSource.CODEC);
+    }
 
     private SnowWorldGen() {
     }
