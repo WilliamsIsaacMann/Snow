@@ -93,10 +93,14 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   edges ~hundreds of blocks across). It is a custom BiomeSource rather than a `multi_noise`
   explicit list because vanilla treats explicit multi-noise lists as experimental and shows
   the "Experimental Features" screen on world creation.
-  - `snow:snow_fields` - open snow fields with rare lone spruces, grass and flowers.
+  - `snow:snow_fields` - open snow fields with rare lone spruces.
   - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
   - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
     (`dense_spruce_forest_trees`).
+  **Trees are the only features**: the grass/fern/flower features (`patch_grass_taiga_2`,
+  `patch_large_fern`, `flower_default`) were removed from every biome so no plants spawn at
+  all, and `SnowAccumulator` additionally replaces any plant left in an already-generated
+  chunk (including both halves of tall plants) with snow cover.
   All three have empty `spawners`/`carvers`, `creature_spawn_probability: 0`, temperature
   -0.5 and white `grass_color`/`foliage_color` so grass and tinted plants render pure white.
   The sky is clear blue (`sky_color: 0x87CEEB`, `fog_color: 0xC9DDFF`) and
@@ -116,10 +120,15 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   **4 snow layers by default**. Columns below trees are covered too: the dressing scan skips
   leaves/logs/plants to find the real ground, replaces the grass/ground block under a tree
   with a snow block and replaces plants there with the initial layers, so nothing stays bare
-  under trunks or canopies (open-field plants still stay visible). Around players snow grows
-  by one layer at a time (starting once a column has 3+ layers), 8 layers become a snow block
-  with fresh snow on top, up to a maximum of **20 blocks**; under-canopy snow columns keep
-  growing as well (the scan ignores tree parts).
+  under trunks or canopies. Every other plant in the chunk is also replaced by snow layers
+  (no grass/fern/flower survives). Accumulation is deliberately **slow and spread randomly
+  across all rendered chunks**: once per `accumulationIntervalTicks` (default 20 ticks) a
+  single random rendered chunk (server view distance around a random player) and one random
+  column in it are checked; if that block fails the growth condition the attempt simply
+  fails and no further block is checked in that pass. Heavy snow doubles the attempts. A snow
+  layer grows by one (starting once a column has 3+ layers), 8 layers become a snow block with
+  fresh snow on top, up to a maximum of **20 blocks**; under-canopy snow columns keep growing
+  as well (the scan ignores tree parts).
 - **Mob spawning blocked at the root** (`SnowWorldRules`): biome spawners empty +
   `creature_spawn_probability: 0`, noise settings `disable_mob_generation: true`,
   `doMobSpawning` false, plus `MobSpawnEvent.SpawnPlacementCheck`/`FinalizeSpawn` and
@@ -131,9 +140,16 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   world is active. Forcing white (rather than multiplying the vanilla colour) is required for
   spruce/birch leaves, whose vanilla providers return hardcoded green colours
   (`FoliageColor.getEvergreenColor` / `getBirchColor`).
-- **Config** `config/snow-world.json` (written with defaults on first run) tunes initial
-  layers, max snow blocks, growth rate, light/heavy phase lengths, heavy particle count and
-  the ice tint channels.
+- **Pale blocks** (`tools/make_pale_textures.py --client-jar /tmp/mc1201/client.jar`): every
+  remaining vanilla block texture gets a **15% toward white** copy in
+  `assets/minecraft/textures/block/` (alpha untouched, `.mcmeta` animated sidecars copied,
+  the pure-white plant/leaf overrides skipped). Block colour tints can only multiply, so a
+  texture pass is the only way to pale all stone/dirt/wood blocks. Like the white overrides,
+  the pale textures are mod-wide assets.
+- **Config** `config/snow-world.json` (written with defaults on first run; old v1 configs are
+  migrated and rewritten automatically) tunes initial layers, max snow blocks,
+  `accumulationIntervalTicks` (default 20), `accumulationAttemptsPerInterval` (default 1, heavy
+  doubles it), light/heavy phase lengths, heavy particle count and the ice tint channels.
 
 ## Logging (mandatory convention)
 

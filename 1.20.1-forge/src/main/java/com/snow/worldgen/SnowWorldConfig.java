@@ -11,13 +11,18 @@ import java.nio.file.Path;
 /**
  * Tunables for the Snow custom world generation section, loaded once per server start from
  * {@code config/snow-world.json}. Defaults match the requested look:
- * 4 snow layers above grass, growing to at most 20 blocks, light/heavy snowfall phases.
- * Only worlds marked as Snow-generated use these values.
+ * 4 snow layers above grass, slow random accumulation across all rendered chunks growing to at
+ * most 20 blocks, light/heavy snowfall phases. Only worlds marked as Snow-generated use these
+ * values.
  */
 public final class SnowWorldConfig {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static volatile SnowWorldConfig current = new SnowWorldConfig();
+
+    /** Version of the config schema; older files are migrated to the new slow defaults. */
+    public static final int CURRENT_VERSION = 2;
+    public int configVersion = CURRENT_VERSION;
 
     /** Initial snow layers placed above every grass block (1..8). */
     public int initialSnowLayers = 4;
@@ -25,12 +30,14 @@ public final class SnowWorldConfig {
     public int maxSnowBlocks = 20;
     /** Columns with fewer layers than this are never grown. */
     public int minLayersToGrow = 3;
-    /** How often (ticks) snow accumulation runs. */
-    public int accumulationIntervalTicks = 10;
-    /** Random columns sampled around each player per accumulation pass (light snow; heavy doubles it). */
-    public int accumulationColumnsPerPlayer = 96;
-    /** Horizontal radius around a player in which snow accumulates. */
-    public int accumulationRadius = 24;
+    /** How often (ticks) snow accumulation runs (default once per second = 20 ticks). */
+    public int accumulationIntervalTicks = 20;
+    /**
+     * Random single-column attempts across ALL rendered chunks per accumulation pass (the
+     * attempt stops at the first failed condition; heavy snow doubles the attempts). Default 1
+     * is deliberately very slow: growth is spread randomly over the whole rendered area.
+     */
+    public int accumulationAttemptsPerInterval = 1;
     /** Chunks around each player dressed with the initial snow cover. */
     public int dressRadiusChunks = 4;
     public int lightSnowMinTicks = 6000;
@@ -53,23 +60,40 @@ public final class SnowWorldConfig {
         try {
             Path file = gameDirectory.resolve("config").resolve("snow-world.json");
             SnowWorldConfig loaded = new SnowWorldConfig();
+            boolean writeFile = false;
+            boolean migrated = false;
             if (Files.isRegularFile(file)) {
                 String text = Files.readString(file);
                 SnowWorldConfig parsed = GSON.fromJson(text, SnowWorldConfig.class);
                 if (parsed != null) {
                     loaded = parsed;
                 }
+                if (loaded.configVersion < CURRENT_VERSION) {
+                    // Older configs used the fast radius-based accumulation (96 columns per
+                    // pass around each player). Move them to the new slow all-chunks defaults.
+                    loaded.configVersion = CURRENT_VERSION;
+                    loaded.accumulationIntervalTicks = 20;
+                    loaded.accumulationAttemptsPerInterval = 1;
+                    migrated = true;
+                    writeFile = true;
+                }
             } else {
-                Files.createDirectories(file.getParent());
-                Files.writeString(file, GSON.toJson(loaded));
-                LOGGER.info("[snow] wrote default world config {}", file);
+                writeFile = true;
+                LOGGER.info("[snow] writing default world config {}", file);
             }
             loaded.sanitize();
             current = loaded;
+            if (writeFile) {
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, GSON.toJson(loaded));
+            }
+            if (migrated) {
+                LOGGER.info("[snow] migrated old world config to version {} (slow random accumulation)", CURRENT_VERSION);
+            }
             LOGGER.info("[snow] world config loaded: initialLayers={} maxSnowBlocks={} accumulationInterval={} "
-                            + "columns={} radius={} lightTicks={}-{} heavyTicks={}-{}",
+                            + "attemptsPerPass={} lightTicks={}-{} heavyTicks={}-{}",
                     loaded.initialSnowLayers, loaded.maxSnowBlocks, loaded.accumulationIntervalTicks,
-                    loaded.accumulationColumnsPerPlayer, loaded.accumulationRadius,
+                    loaded.accumulationAttemptsPerInterval,
                     loaded.lightSnowMinTicks, loaded.lightSnowMaxTicks,
                     loaded.heavySnowMinTicks, loaded.heavySnowMaxTicks);
         } catch (Throwable failure) {
@@ -80,12 +104,12 @@ public final class SnowWorldConfig {
     }
 
     private void sanitize() {
+        this.configVersion = CURRENT_VERSION;
         this.initialSnowLayers = clamp(this.initialSnowLayers, 1, 8);
         this.maxSnowBlocks = clamp(this.maxSnowBlocks, 1, 64);
         this.minLayersToGrow = clamp(this.minLayersToGrow, 1, 8);
-        this.accumulationIntervalTicks = clamp(this.accumulationIntervalTicks, 1, 200);
-        this.accumulationColumnsPerPlayer = clamp(this.accumulationColumnsPerPlayer, 0, 500);
-        this.accumulationRadius = clamp(this.accumulationRadius, 1, 64);
+        this.accumulationIntervalTicks = clamp(this.accumulationIntervalTicks, 1, 12000);
+        this.accumulationAttemptsPerInterval = clamp(this.accumulationAttemptsPerInterval, 0, 100);
         this.dressRadiusChunks = clamp(this.dressRadiusChunks, 1, 8);
         this.lightSnowMinTicks = clamp(this.lightSnowMinTicks, 100, 1_000_000);
         this.lightSnowMaxTicks = clamp(this.lightSnowMaxTicks, this.lightSnowMinTicks, 1_000_000);

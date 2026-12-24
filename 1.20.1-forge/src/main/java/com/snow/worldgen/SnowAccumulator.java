@@ -7,13 +7,16 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.SnowyDirtBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.slf4j.Logger;
 
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -25,13 +28,17 @@ import java.util.concurrent.ConcurrentHashMap;
  *       (default 4) when its chunk is first seen; columns below trees get the ground replaced
  *       by a snow block (plus the layers when there is room), so nothing under a tree stays
  *       bare. Tracked per chunk so each chunk is dressed only once.</li>
- *   <li><b>Over time:</b> random columns around players keep growing while it snows: a snow
- *       layer fills up to 8, turns into a snow block, and a fresh layer appears on top of the
- *       snow block. Growth starts once a column has at least {@code minLayersToGrow} layers
- *       and stops at {@code maxSnowBlocks} full blocks (default 20). Heavy snow is twice as
- *       fast (see {@link SnowWeather#isHeavy()}).</li>
+ *   <li><b>Over time:</b> very slow random accumulation across ALL rendered chunks around the
+ *       players: once per {@code accumulationIntervalTicks} (default 20 ticks) a single random
+ *       rendered chunk and a single random column in it are checked. A snow layer fills up to
+ *       8, turns into a snow block, and a fresh layer appears on top of the snow block. Growth
+ *       starts once a column has at least {@code minLayersToGrow} layers and stops at
+ *       {@code maxSnowBlocks} full blocks (default 20). If the chosen block fails the growth
+ *       condition the attempt simply fails - no second block is checked in that pass. Heavy
+ *       snow doubles the attempts (see {@link SnowWeather#isHeavy()}).</li>
  * </ul>
- * All work is bounded per tick and only on loaded chunks around players.
+ * All work is bounded: one pass touches at most a couple of columns spread over the whole
+ * rendered area, never a sweep.
  */
 public final class SnowAccumulator {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -164,7 +171,7 @@ public final class SnowAccumulator {
             // below the trunk or canopy, then lay snow layers above it when there is room.
             level.setBlock(ground, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
             if (aboveState.isAir() || isPlant(aboveState)) {
-                level.setBlock(above, snowLayers(layers), 2);
+                replacePlantWithSnow(level, above, aboveState, layers);
             }
             return true;
         }
@@ -172,13 +179,32 @@ public final class SnowAccumulator {
                 && !groundState.getValue(SnowyDirtBlock.SNOWY)) {
             level.setBlock(ground, groundState.setValue(SnowyDirtBlock.SNOWY, true), 2);
         }
-        if (!aboveState.isAir()) {
-            // Plants stay visible in the open fields; an existing snow layer means this
-            // column is already covered.
-            return false;
+        if (aboveState.isAir()) {
+            level.setBlock(above, snowLayers(layers), 2);
+            return true;
         }
-        level.setBlock(above, snowLayers(layers), 2);
-        return true;
+        if (isPlant(aboveState)) {
+            // No grass/fern/flower may stay in a Snow world: the snow cover replaces every
+            // plant (including both halves of tall plants). Existing snow layers are kept.
+            replacePlantWithSnow(level, above, aboveState, layers);
+            return true;
+        }
+        return false;
+    }
+
+    /** Replaces a plant block (and the upper half of tall plants) with the initial snow layers. */
+    private static void replacePlantWithSnow(ServerLevel level, BlockPos pos, BlockState plantState,
+                                             int layers) {
+        if (plantState.hasProperty(DoublePlantBlock.HALF)) {
+            BlockPos upper = pos.above();
+            BlockState upperState = level.getBlockState(upper);
+            if (upperState.is(plantState.getBlock())
+                    && upperState.hasProperty(DoublePlantBlock.HALF)
+                    && upperState.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER) {
+                level.setBlock(upper, Blocks.AIR.defaultBlockState(), 2);
+            }
+        }
+        level.setBlock(pos, snowLayers(layers), 2);
     }
 
     private static BlockState snowLayers(int layers) {
@@ -194,27 +220,22 @@ public final class SnowAccumulator {
                 && !isTreePart(state) && state.canBeReplaced();
     }
 
-    /** Runs every accumulation interval: grow random snow columns around the players. */
+    /**
+     * Runs every accumulation interval: a small random number of single-column attempts chosen
+     * across ALL rendered (loaded) chunks around the players. As soon as one checked block
+     * fails a growth condition the pass stops immediately - no further block is tried.
+     */
     public static void accumulateAroundPlayers(ServerLevel level) {
         SnowWorldConfig config = SnowWorldConfig.get();
         try {
             boolean heavy = SnowWeather.isHeavy();
-            int columns = config.accumulationColumnsPerPlayer * (heavy ? 2 : 1);
-            if (columns <= 0) {
+            int attempts = config.accumulationAttemptsPerInterval * (heavy ? 2 : 1);
+            if (attempts <= 0) {
                 return;
             }
-            for (ServerPlayer player : level.players()) {
-                for (int i = 0; i < columns; i++) {
-                    int x = player.getBlockX()
-                            + level.random.nextInt(config.accumulationRadius * 2 + 1)
-                            - config.accumulationRadius;
-                    int z = player.getBlockZ()
-                            + level.random.nextInt(config.accumulationRadius * 2 + 1)
-                            - config.accumulationRadius;
-                    if (!level.hasChunkAt(new BlockPos(x, player.getBlockY(), z))) {
-                        continue;
-                    }
-                    growColumn(level, x, z, config);
+            for (int i = 0; i < attempts; i++) {
+                if (!accumulateOnce(level, config)) {
+                    return; // failed the condition: stop, no need to check the next block
                 }
             }
         } catch (Throwable failure) {
@@ -222,7 +243,29 @@ public final class SnowAccumulator {
         }
     }
 
-    private static void growColumn(ServerLevel level, int x, int z, SnowWorldConfig config) {
+    /** One random column from one random rendered chunk; false when its condition failed. */
+    private static boolean accumulateOnce(ServerLevel level, SnowWorldConfig config) {
+        List<ServerPlayer> players = level.players();
+        if (players.isEmpty()) {
+            return false;
+        }
+        ServerPlayer player = players.get(level.random.nextInt(players.size()));
+        // Rendered chunks = the square of loaded chunks sent around the player (server view
+        // distance, which is the client's rendered area).
+        int chunkRadius = Math.max(1, level.getServer().getPlayerList().getViewDistance());
+        int cx = player.chunkPosition().x + level.random.nextInt(chunkRadius * 2 + 1) - chunkRadius;
+        int cz = player.chunkPosition().z + level.random.nextInt(chunkRadius * 2 + 1) - chunkRadius;
+        LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+        if (chunk == null) {
+            return false; // not loaded/rendered - single failure, no retry
+        }
+        ChunkPos chunkPos = chunk.getPos();
+        int x = chunkPos.getMinBlockX() + level.random.nextInt(16);
+        int z = chunkPos.getMinBlockZ() + level.random.nextInt(16);
+        return growColumn(level, x, z, config);
+    }
+
+    private static boolean growColumn(ServerLevel level, int x, int z, SnowWorldConfig config) {
         int maxLayers = config.maxSnowBlocks * 8;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x,
                 level.getMaxBuildHeight() - 1, z);
@@ -237,43 +280,46 @@ public final class SnowAccumulator {
         }
         BlockState top = level.getBlockState(pos);
         if (top.isAir()) {
-            return;
+            return false;
         }
         if (top.is(Blocks.SNOW)) {
             int layers = top.getValue(SnowLayerBlock.LAYERS);
             int blocksBelow = countSnowBlocksBelow(level, pos, config.maxSnowBlocks + 1);
             int total = blocksBelow * 8 + layers;
             if (total < config.minLayersToGrow || total >= maxLayers) {
-                return;
+                return false;
             }
             if (layers < 8) {
                 level.setBlock(pos, top.setValue(SnowLayerBlock.LAYERS, layers + 1), 2);
                 noteAccumulation(level, pos, blocksBelow * 8 + layers + 1);
-            } else {
-                // A full snow layer block becomes a solid snow block with fresh snow on top.
-                BlockPos above = pos.above();
-                if (!level.getBlockState(above).isAir() || total + 1 > maxLayers) {
-                    return;
-                }
-                level.setBlock(pos, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
-                level.setBlock(above, Blocks.SNOW.defaultBlockState()
-                        .setValue(SnowLayerBlock.LAYERS, 1), 2);
-                noteAccumulation(level, above, total + 1);
+                return true;
             }
+            // A full snow layer block becomes a solid snow block with fresh snow on top.
+            BlockPos above = pos.above();
+            if (!level.getBlockState(above).isAir() || total + 1 > maxLayers) {
+                return false;
+            }
+            level.setBlock(pos, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
+            level.setBlock(above, Blocks.SNOW.defaultBlockState()
+                    .setValue(SnowLayerBlock.LAYERS, 1), 2);
+            noteAccumulation(level, above, total + 1);
+            return true;
         } else if (top.is(Blocks.SNOW_BLOCK)) {
             int blocks = 1 + countSnowBlocksBelow(level, pos, config.maxSnowBlocks + 1);
             int total = blocks * 8;
             if (total < config.minLayersToGrow || total >= maxLayers) {
-                return;
+                return false;
             }
             BlockPos above = pos.above();
             if (!level.getBlockState(above).isAir()) {
-                return;
+                return false;
             }
             level.setBlock(above, Blocks.SNOW.defaultBlockState()
                     .setValue(SnowLayerBlock.LAYERS, 1), 2);
             noteAccumulation(level, above, total + 1);
+            return true;
         }
+        return false;
     }
 
     /** Counts the contiguous snow blocks directly below {@code pos}, bounded for safety. */

@@ -16,10 +16,14 @@ forest and a dense old-growth spruce core. It is a custom BiomeSource rather tha
 `multi_noise` with an explicit list because vanilla marks explicit multi-noise lists as
 experimental (the "Experimental Features" warning screen).
 
+NO PLANTS: the only features are trees. Grass, ferns and flowers were removed from every
+biome on user request ("there is still grass spawning, remove the grass or fern or whatever
+it is spawning") - the snow cover plus the white/pale textures is the whole look.
+
 IMPORTANT: features shared between biomes must appear in the SAME relative order in every
 biome's feature list or vanilla FeatureSorter throws "Feature order cycle found" while
-generating the first chunk. Global order used here: trees -> patch_grass_taiga_2 ->
-patch_large_fern -> flower_default.
+generating the first chunk. Currently every biome lists only its own tree feature (no shared
+placed features at all), so no cycle is possible.
 Only default snow types are placed at generation time - the 4 initial snow layers and the later
 accumulation are applied by com.snow.worldgen.SnowAccumulator so oak/spruce trees are never
 blocked during chunk generation.
@@ -206,24 +210,13 @@ def biome(features_step9: list[str]) -> dict:
 
 
 SNOW_FIELDS = biome([
-    "minecraft:trees_snowy",          # rare lone spruces in the open fields
-    "minecraft:patch_grass_taiga_2",
-    "minecraft:flower_default",
+    "minecraft:trees_snowy",          # rare lone spruces in the open fields (trees only, no plants)
 ])
 SPRUCE_FOREST = biome([
-    "snow:spruce_forest_trees",
-    "minecraft:patch_grass_taiga_2",
-    "minecraft:patch_large_fern",
-    "minecraft:flower_default",
+    "snow:spruce_forest_trees",       # trees only: grass/fern/flower features are removed
 ])
 DENSE_SPRUCE_FOREST = biome([
-    # FEATURE ORDER INVARIANT: features shared between biomes must appear in the same
-    # relative order in all of them - otherwise vanilla FeatureSorter throws
-    # "Feature order cycle found" while generating the first chunk. Global order:
-    # trees -> patch_grass_taiga_2 -> patch_large_fern -> flower_default.
-    "snow:dense_spruce_forest_trees",
-    "minecraft:patch_grass_taiga_2",
-    "minecraft:patch_large_fern",
+    "snow:dense_spruce_forest_trees", # trees only: grass/fern/flower features are removed
 ])
 
 # --------------------------------------------------------------------------- placed features
