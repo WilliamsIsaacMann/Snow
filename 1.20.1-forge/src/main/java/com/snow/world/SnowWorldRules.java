@@ -141,6 +141,17 @@ public final class SnowWorldRules {
                     if (!processed.add(net.minecraft.world.level.ChunkPos.asLong(x, z))) {
                         continue;
                     }
+                    // The datapack already generates cold biomes, so only the
+                    // fallback (post-generation) snow/ice pass runs for chunks
+                    // that still contain warm biomes or water.
+                    Holder<Biome> currentBiome = level.getBiome(
+                            new net.minecraft.core.BlockPos(
+                                    x * 16 + 8, 64, z * 16 + 8)).value();
+                    if (currentBiome.value().getBaseTemperature() <= 0.15F) {
+                        // already cold - just make sure the surface has snow/ice
+                        laySnow(level, level.getChunk(x, z));
+                        continue;
+                    }
                     try {
                         processChunk(level, level.getChunk(x, z));
                     } catch (Throwable failure) {
