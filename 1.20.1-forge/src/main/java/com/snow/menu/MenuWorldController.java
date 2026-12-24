@@ -3,7 +3,6 @@ package com.snow.menu;
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ProgressScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.ErrorScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -42,11 +41,21 @@ public final class MenuWorldController {
     private static State state = State.OFF;
     private static long loadingStartedAt;
     private static ClientLevel menuLevel;
+    /** Set when the player left the menu world for a real world (quit to title allowed). */
+    private static boolean retryAllowed;
 
     @SubscribeEvent
     public static void onScreenInit(ScreenEvent.Init.Post event) {
-        if (!(event.getScreen() instanceof net.minecraft.client.gui.screens.TitleScreen)
-                || state != State.OFF) {
+        if (!(event.getScreen() instanceof net.minecraft.client.gui.screens.TitleScreen)) {
+            return;
+        }
+        if (state == State.FAILED) {
+            // Returning to the title screen after being in a real world brings the
+            // menu world back. A failed start or timeout does NOT loop.
+            if (!retryAllowed || Minecraft.getInstance().level != null) {
+                return;
+            }
+        } else if (state != State.OFF) {
             return;
         }
         start(event.getScreen());
@@ -56,15 +65,7 @@ public final class MenuWorldController {
     @SubscribeEvent
     public static void onScreenOpening(ScreenEvent.Opening event) {
         Screen target = event.getNewScreen();
-        if (target == null) {
-            return;
-        }
-        if (state == State.ACTIVE && target instanceof ProgressScreen) {
-            // Joining an existing world (no WorldOpenFlows hook for that path yet).
-            prepareForWorldLoad("ProgressScreen");
-            return;
-        }
-        if (state != State.LOADING) {
+        if (target == null || state != State.LOADING) {
             return;
         }
         if (target instanceof ErrorScreen || target instanceof ConfirmScreen) {
@@ -92,9 +93,12 @@ public final class MenuWorldController {
                 LOGGER.warn("[snow] menu world load timed out");
             }
         } else if (state == State.ACTIVE && minecraft.level != menuLevel) {
-            // The user left the menu world (joined another world or quit): restore the HUD.
+            // The user left the menu world (joined another world or created one):
+            // vanilla's own createLevel/clearLevel disconnect handled the old level;
+            // just restore the HUD and let the title screen rebuild the menu world.
             minecraft.options.hideGui = false;
             state = State.FAILED;
+            retryAllowed = true;
             LOGGER.info("[snow] menu world left - level changed");
         }
     }
@@ -111,6 +115,7 @@ public final class MenuWorldController {
 
     private static void start(Screen parent) {
         Minecraft minecraft = Minecraft.getInstance();
+        retryAllowed = false;
         // Re-create the menu world every time the title screen loads: the world
         // accumulates snow while it runs, so a per-session reset is not enough.
         resetMenuWorld(minecraft);
@@ -125,30 +130,6 @@ public final class MenuWorldController {
             minecraft.createWorldOpenFlows().loadLevel(parent, WORLD_FOLDER);
         } catch (RuntimeException failure) {
             state = State.FAILED;
-        }
-    }
-
-    /**
-     * Called right before a world creation/join flow starts: closes the menu world
-     * synchronously in the normal client loop so the load runs in the vanilla state.
-     */
-    public static void prepareForWorldLoad(String source) {
-        if (state != State.ACTIVE) {
-            LOGGER.info("[snow] world load ({}) - menu world already closed ({})",
-                    source, state);
-            return;
-        }
-        LOGGER.info("[snow] world load ({}) - closing the menu world", source);
-        Minecraft minecraft = Minecraft.getInstance();
-        // Set the state FIRST: clearLevel opens screens, which fire the screen event
-        // again - without this it recursed thousands of levels deep.
-        state = State.FAILED;
-        minecraft.options.hideGui = false;
-        try {
-            minecraft.clearLevel();
-            LOGGER.info("[snow] menu world closed - the world flow can proceed");
-        } catch (Throwable failure) {
-            LOGGER.error("[snow] failed to close the menu world", failure);
         }
     }
 

@@ -9,9 +9,7 @@
     "MusicManagerMixin",
     "ScreenBackgroundMixin",
     "SelectionListBackgroundMixin",
-    "TitleScreenMixin",
-    "WinterTintMixin",
-    "WorldOpenFlowsMixin"
+    "TitleScreenMixin"
   ],
   "minVersion": "0.8",
   "refmap": "snow.refmap.json",
