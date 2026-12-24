@@ -4,8 +4,10 @@
   "compatibilityLevel": "JAVA_17",
   "mixins": [],
   "client": [
+    "BlockColorsTintMixin",
     "ButtonMixin",
     "ButtonSoundMixin",
+    "CreateWorldScreenMixin",
     "MinecraftWorldLoadMixin",
     "MusicManagerMixin",
     "ScreenBackgroundMixin",

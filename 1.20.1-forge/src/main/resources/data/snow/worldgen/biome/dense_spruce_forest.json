@@ -1,0 +1,36 @@
+{
+  "carvers": {
+    "air": []
+  },
+  "creature_spawn_probability": 0.0,
+  "downfall": 0.4,
+  "effects": {
+    "sky_color": 12768920,
+    "fog_color": 14610671,
+    "water_color": 10146752,
+    "water_fog_color": 12251867,
+    "grass_color": 16777215,
+    "foliage_color": 16777215
+  },
+  "features": [
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [
+      "snow:dense_spruce_forest_trees",
+      "minecraft:patch_large_fern",
+      "minecraft:patch_grass_taiga_2"
+    ],
+    []
+  ],
+  "has_precipitation": true,
+  "spawn_costs": {},
+  "spawners": {},
+  "temperature": -0.5
+}
