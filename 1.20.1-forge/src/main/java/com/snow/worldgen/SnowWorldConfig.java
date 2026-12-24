@@ -109,6 +109,6 @@ public final class SnowWorldConfig {
         return Math.max(0.0, Math.min(1.0, value));
     }
 
-    private SnowWorldConfig() {
+    public SnowWorldConfig() {
     }
 }
