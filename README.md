@@ -87,8 +87,12 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   surface around y 65-82), **no caves** (no 3D noise, no carvers, no cave features), **no open
   water** (`default_fluid: air`, `aquifers_enabled: false`), ore veins off, mob generation off.
   Surface rule: bedrock floor, grass block top, 2-4 dirt below, stone default.
-- **Biomes** (only these three; split solely on the humidity `vegetation` noise so forests
-  form organic patches ~hundreds of blocks across):
+- **Biomes** (only these three; placed by our own `snow:forest_patch` BiomeSource
+  `SnowForestBiomeSource`, which reads the humidity `vegetation` noise nudged by the `weirdness`
+  noise so fields, forest and a dense old-growth spruce core form organic patches with ragged
+  edges ~hundreds of blocks across). It is a custom BiomeSource rather than a `multi_noise`
+  explicit list because vanilla treats explicit multi-noise lists as experimental and shows
+  the "Experimental Features" screen on world creation.
   - `snow:snow_fields` - open snow fields with rare lone spruces, grass and flowers.
   - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
   - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
