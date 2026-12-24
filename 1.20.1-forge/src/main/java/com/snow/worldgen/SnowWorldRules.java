@@ -87,10 +87,11 @@ public final class SnowWorldRules {
         ServerLevel overworld = server.overworld();
         try {
             Path worldRoot = server.getWorldPath(LevelResource.ROOT);
-            Path gameDirectory = worldRoot != null && worldRoot.getParent() != null
-                    && worldRoot.getParent().getParent() != null
-                    ? worldRoot.getParent().getParent()
-                    : Path.of(".");
+            Path parent = worldRoot == null ? null : worldRoot.getParent();
+            // Singleplayer: <gameDir>/saves/<world> -> gameDir. Dedicated: <serverDir>/<world> -> serverDir.
+            Path gameDirectory = parent != null && "saves".equals(String.valueOf(parent.getFileName()))
+                    && parent.getParent() != null ? parent.getParent()
+                    : (parent != null ? parent : Path.of("."));
             SnowWorldConfig.load(gameDirectory);
         } catch (Throwable failure) {
             LOGGER.error("[snow] failed to resolve the game directory for config", failure);

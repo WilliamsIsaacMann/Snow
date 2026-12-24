@@ -54,17 +54,72 @@ applied only to that save on this client's integrated server:
   time of day, biomes, blocks, mobs or snow layers/blocks are touched, and no
   snow accumulation exists.
 
-Normal worlds are completely vanilla: Create New World opens the normal Create
-World screen and generates a normal world. Nothing in the mod touches a real
-world's time, weather, biomes or blocks.
+Existing saves (and the menu world) are untouched: they keep their own generator and
+rules. Newly created worlds default to the Snow world preset described below; the vanilla
+`minecraft:normal` preset is not replaced, so switching the world type on the Create World
+screen still gives a normal vanilla world.
 
 The **day counter** (`Day N`, first day = day 1) renders in the top right corner
 in-game.
 
-Diagnostic: `WorldTimeTraceMixin` logs any `ServerLevel.setDayTime` or
+Diagnostic: `MenuWorldRules` (menu world only) keeps rain on. `WorldTimeTraceMixin` logs any `ServerLevel.setDayTime` or
 `setWeatherParameters` call with its caller and a count (first hit, then every
 100th) so a day/night flicker can be traced in `logs/latest.log`; remove it once
 confirmed unnecessary.
+
+## Custom world generation (1.20.1-forge)
+
+A new world created from **Create New World** defaults to our own world preset
+(`snow:snowy_wilderness`), marked per world in `data/snow_world.dat`. Everything in this
+section only runs for worlds carrying that marker - the menu world and existing saves are
+never affected.
+
+### Terrain (`data/snow/worldgen/`)
+
+Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
+
+- **World preset** `snow:snowy_wilderness`: custom overworld generator + vanilla nether/end.
+  Selected as the default for fresh Create World screens by `CreateWorldScreenMixin` (redirects
+  the preset key passed by `openFresh`; on `init` it re-applies the UI state's world type so
+  the preset's dimensions are used). Also added to the normal world-type list via
+  `data/minecraft/tags/worldgen/world_preset/normal.json` (`replace: false`).
+- **Noise settings** `snow:snowy_wilderness`: gentle big fields (2D noise + vertical gradient,
+  surface around y 65-82), **no caves** (no 3D noise, no carvers, no cave features), **no open
+  water** (`default_fluid: air`, `aquifers_enabled: false`), ore veins off, mob generation off.
+  Surface rule: bedrock floor, grass block top, 2-4 dirt below, stone default.
+- **Biomes** (only these three; split solely on the humidity `vegetation` noise so forests
+  form organic patches ~hundreds of blocks across):
+  - `snow:snow_fields` - open snow fields with rare lone spruces, grass and flowers.
+  - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
+  - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
+    (`dense_spruce_forest_trees`).
+  All three have empty `spawners`/`carvers`, `creature_spawn_probability: 0`, temperature
+  -0.5 and white `grass_color`/`foliage_color` so grass and tinted plants render pure white.
+
+### Gameplay rules (`com.snow.worldgen`)
+
+- `SnowWorldRules` - event hub. On `LevelEvent.CreateSpawnPosition` a new world whose generator
+  settings are `snow:snowy_wilderness` is marked in `SnowWorldData`; on `ServerStartedEvent`
+  the marker activates everything; on `PlayerLoggedInEvent` weather is forced and the spawn
+  area is dressed.
+- **Snow weather** (`SnowWeather`): always snowing - rain kept on (never thunder) and cycled
+  between LIGHT and HEAVY snowfall phases. HEAVY adds extra snowflake particles around players
+  and doubles accumulation speed.
+- **Snow cover/accumulation** (`SnowAccumulator`): every grass column in a seen chunk gets
+  **4 snow layers by default**; around players snow grows by one layer at a time (starting
+  once a column has 3+ layers), 8 layers become a snow block with fresh snow on top, up to a
+  maximum of **20 blocks**. Plants stay visible (snow is only placed above air).
+- **Mob spawning blocked at the root** (`SnowWorldRules`): biome spawners empty +
+  `creature_spawn_probability: 0`, noise settings `disable_mob_generation: true`,
+  `doMobSpawning` false, plus `MobSpawnEvent.SpawnPlacementCheck`/`FinalizeSpawn` and
+  `EntityJoinLevelEvent` reject every mob (natural, spawner, spawn egg, dispenser, command).
+- **Pure white plants & ice-white tint**: `tools/make_white_textures.py` generates white
+  RGBA copies of grass/plant/flower/leaf/sapling textures into
+  `assets/minecraft/textures/block/`; `BlockColorsTintMixin` multiplies all block colours by
+  the ice-white tint (`SnowIceTint`), only while a Snow world is active.
+- **Config** `config/snow-world.json` (written with defaults on first run) tunes initial
+  layers, max snow blocks, growth rate, light/heavy phase lengths, heavy particle count and
+  the ice tint channels.
 
 ## Logging (mandatory convention)
 
