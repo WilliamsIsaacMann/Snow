@@ -146,7 +146,7 @@ public final class SnowWorldRules {
                     // that still contain warm biomes or water.
                     Holder<Biome> currentBiome = level.getBiome(
                             new net.minecraft.core.BlockPos(
-                                    x * 16 + 8, 64, z * 16 + 8)).value();
+                                    x * 16 + 8, 64, z * 16 + 8));
                     if (currentBiome.value().getBaseTemperature() <= 0.15F) {
                         // already cold - just make sure the surface has snow/ice
                         laySnow(level, level.getChunk(x, z));
