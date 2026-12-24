@@ -2,6 +2,7 @@ package com.snow.worldgen;
 
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
@@ -21,7 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <ul>
  *   <li><b>Default cover:</b> every grass column gets {@code initialSnowLayers} snow layers
- *       (default 4) when its chunk is first seen - and only that once, tracked per chunk.</li>
+ *       (default 4) when its chunk is first seen; columns below trees get the ground replaced
+ *       by a snow block (plus the layers when there is room), so nothing under a tree stays
+ *       bare. Tracked per chunk so each chunk is dressed only once.</li>
  *   <li><b>Over time:</b> random columns around players keep growing while it snows: a snow
  *       layer fills up to 8, turns into a snow block, and a fresh layer appears on top of the
  *       snow block. Growth starts once a column has at least {@code minLayersToGrow} layers
@@ -99,36 +102,96 @@ public final class SnowAccumulator {
         int placed = 0;
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                int wx = baseX + x;
-                int wz = baseZ + z;
-                int groundY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, wx, wz) - 1;
-                if (groundY < level.getMinBuildHeight() || groundY >= level.getMaxBuildHeight() - 1) {
-                    continue;
+                if (dressColumn(level, baseX + x, baseZ + z, layers)) {
+                    placed++;
                 }
-                BlockPos ground = new BlockPos(wx, groundY, wz);
-                BlockState groundState = level.getBlockState(ground);
-                if (!groundState.is(Blocks.GRASS_BLOCK)) {
-                    continue;
-                }
-                BlockPos above = ground.above();
-                if (!level.getBlockState(above).isAir()) {
-                    // Plants stay visible; an existing snow layer means this column is done.
-                    continue;
-                }
-                if (groundState.hasProperty(SnowyDirtBlock.SNOWY)
-                        && !groundState.getValue(SnowyDirtBlock.SNOWY)) {
-                    level.setBlock(ground, groundState.setValue(SnowyDirtBlock.SNOWY, true), 2);
-                }
-                level.setBlock(above, Blocks.SNOW.defaultBlockState()
-                        .setValue(SnowLayerBlock.LAYERS, layers), 2);
-                placed++;
             }
         }
         dressedChunks++;
         if (dressedChunks == 1 || dressedChunks % 100 == 0) {
-            LOGGER.info("[snow] initial snow dressing: chunk {} got {} columns x {} layers ({} chunks dressed)",
-                    chunk.getPos(), placed, layers, dressedChunks);
+            LOGGER.info("[snow] initial snow dressing: chunk {} covered {} columns ({} chunks dressed)",
+                    chunk.getPos(), placed, dressedChunks);
         }
+    }
+
+    /**
+     * Covers one ground column. The scan starts at the world surface and skips tree parts and
+     * plants to find the real terrain block below trunks and canopies, so the ground under
+     * trees is covered too. Under a tree the grass/ground block itself is overridden with a
+     * snow block (and plants on the ground are replaced with the initial snow layers), which
+     * guarantees nothing bare or green stays visible below a tree.
+     */
+    private static boolean dressColumn(ServerLevel level, int wx, int wz, int layers) {
+        int minY = level.getMinBuildHeight();
+        int topY = Math.min(level.getHeight(Heightmap.Types.WORLD_SURFACE, wx, wz) - 1,
+                level.getMaxBuildHeight() - 1);
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        BlockState state = Blocks.AIR.defaultBlockState();
+        boolean underTree = false;
+        int y = topY;
+        while (y >= minY) {
+            cursor.set(wx, y, wz);
+            state = level.getBlockState(cursor);
+            if (state.isAir() || state.is(Blocks.SNOW)) {
+                y--;
+                continue;
+            }
+            if (isTreePart(state)) {
+                underTree = true;
+                y--;
+                continue;
+            }
+            if (isPlant(state)) {
+                y--;
+                continue;
+            }
+            break;
+        }
+        if (y < minY) {
+            return false;
+        }
+        BlockPos ground = new BlockPos(wx, y, wz);
+        BlockState groundState = level.getBlockState(ground);
+        if (!groundState.is(Blocks.GRASS_BLOCK) && !groundState.is(Blocks.DIRT)
+                && !groundState.is(Blocks.STONE)) {
+            // Already snowed over (snow block) or not a terrain surface - leave it alone.
+            return false;
+        }
+        BlockPos above = ground.above();
+        BlockState aboveState = level.getBlockState(above);
+        if (underTree || isTreePart(aboveState)) {
+            // Everything below a tree is overridden with snow blocks: replace the grass/ground
+            // below the trunk or canopy, then lay snow layers above it when there is room.
+            level.setBlock(ground, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
+            if (aboveState.isAir() || isPlant(aboveState)) {
+                level.setBlock(above, snowLayers(layers), 2);
+            }
+            return true;
+        }
+        if (groundState.hasProperty(SnowyDirtBlock.SNOWY)
+                && !groundState.getValue(SnowyDirtBlock.SNOWY)) {
+            level.setBlock(ground, groundState.setValue(SnowyDirtBlock.SNOWY, true), 2);
+        }
+        if (!aboveState.isAir()) {
+            // Plants stay visible in the open fields; an existing snow layer means this
+            // column is already covered.
+            return false;
+        }
+        level.setBlock(above, snowLayers(layers), 2);
+        return true;
+    }
+
+    private static BlockState snowLayers(int layers) {
+        return Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, layers);
+    }
+
+    private static boolean isTreePart(BlockState state) {
+        return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS);
+    }
+
+    private static boolean isPlant(BlockState state) {
+        return !state.isAir() && !state.is(Blocks.SNOW) && !state.is(Blocks.SNOW_BLOCK)
+                && !isTreePart(state) && state.canBeReplaced();
     }
 
     /** Runs every accumulation interval: grow random snow columns around the players. */
@@ -163,8 +226,14 @@ public final class SnowAccumulator {
         int maxLayers = config.maxSnowBlocks * 8;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x,
                 level.getMaxBuildHeight() - 1, z);
-        while (pos.getY() > level.getMinBuildHeight() && level.getBlockState(pos).isAir()) {
-            pos.move(0, -1, 0);
+        // Skip tree parts too so snow columns on the ground below canopies keep accumulating.
+        while (pos.getY() > level.getMinBuildHeight()) {
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir() || isTreePart(state)) {
+                pos.move(0, -1, 0);
+            } else {
+                break;
+            }
         }
         BlockState top = level.getBlockState(pos);
         if (top.isAir()) {

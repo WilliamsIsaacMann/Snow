@@ -99,6 +99,9 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
     (`dense_spruce_forest_trees`).
   All three have empty `spawners`/`carvers`, `creature_spawn_probability: 0`, temperature
   -0.5 and white `grass_color`/`foliage_color` so grass and tinted plants render pure white.
+  The sky is clear blue (`sky_color: 0x87CEEB`, `fog_color: 0xC9DDFF`) and
+  `LevelRendererCloudsMixin` cancels `LevelRenderer.renderClouds` while a Snow world is active
+  (no clouds).
 
 ### Gameplay rules (`com.snow.worldgen`)
 
@@ -110,17 +113,24 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   between LIGHT and HEAVY snowfall phases. HEAVY adds extra snowflake particles around players
   and doubles accumulation speed.
 - **Snow cover/accumulation** (`SnowAccumulator`): every grass column in a seen chunk gets
-  **4 snow layers by default**; around players snow grows by one layer at a time (starting
-  once a column has 3+ layers), 8 layers become a snow block with fresh snow on top, up to a
-  maximum of **20 blocks**. Plants stay visible (snow is only placed above air).
+  **4 snow layers by default**. Columns below trees are covered too: the dressing scan skips
+  leaves/logs/plants to find the real ground, replaces the grass/ground block under a tree
+  with a snow block and replaces plants there with the initial layers, so nothing stays bare
+  under trunks or canopies (open-field plants still stay visible). Around players snow grows
+  by one layer at a time (starting once a column has 3+ layers), 8 layers become a snow block
+  with fresh snow on top, up to a maximum of **20 blocks**; under-canopy snow columns keep
+  growing as well (the scan ignores tree parts).
 - **Mob spawning blocked at the root** (`SnowWorldRules`): biome spawners empty +
   `creature_spawn_probability: 0`, noise settings `disable_mob_generation: true`,
   `doMobSpawning` false, plus `MobSpawnEvent.SpawnPlacementCheck`/`FinalizeSpawn` and
   `EntityJoinLevelEvent` reject every mob (natural, spawner, spawn egg, dispenser, command).
 - **Pure white plants & ice-white tint**: `tools/make_white_textures.py` generates white
   RGBA copies of grass/plant/flower/leaf/sapling textures into
-  `assets/minecraft/textures/block/`; `BlockColorsTintMixin` multiplies all block colours by
-  the ice-white tint (`SnowIceTint`), only while a Snow world is active.
+  `assets/minecraft/textures/block/`; `BlockColorsTintMixin` forces every block-colour
+  provider to pure white, then applies the ice-white tint (`SnowIceTint`), only while a Snow
+  world is active. Forcing white (rather than multiplying the vanilla colour) is required for
+  spruce/birch leaves, whose vanilla providers return hardcoded green colours
+  (`FoliageColor.getEvergreenColor` / `getBirchColor`).
 - **Config** `config/snow-world.json` (written with defaults on first run) tunes initial
   layers, max snow blocks, growth rate, light/heavy phase lengths, heavy particle count and
   the ice tint channels.

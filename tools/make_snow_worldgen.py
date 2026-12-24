@@ -188,8 +188,10 @@ def biome(features_step9: list[str]) -> dict:
         "creature_spawn_probability": 0.0,
         "downfall": 0.4,
         "effects": {
-            "sky_color": 12768920,
-            "fog_color": 14610671,
+            # Clear blue sky (0x87CEEB) + pale blue fog. Do NOT use the old 0xC2D698
+            # value - its red+green dominance rendered the sky yellow-green.
+            "sky_color": 8900331,
+            "fog_color": 13229567,
             "water_color": 10146752,
             "water_fog_color": 12251867,
             "grass_color": 16777215,
