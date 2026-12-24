@@ -144,7 +144,9 @@ public final class MenuWorldController {
             java.nio.file.Path config = minecraft.gameDirectory.toPath()
                     .resolve("config").resolve("snow-client.json");
             boolean reset = true;
-            String sourceText = "../1.12.2(4)/minecraft/saves/New World-";
+            // The game directory is <instances>/<this instance>/minecraft, so the
+            // sibling instance save is two levels up (was wrongly written as one "..").
+            String sourceText = "../../1.12.2(4)/minecraft/saves/New World-";
             if (java.nio.file.Files.isRegularFile(config)) {
                 com.google.gson.JsonObject json = com.google.gson.JsonParser
                         .parseString(java.nio.file.Files.readString(config)).getAsJsonObject();
@@ -165,8 +167,7 @@ public final class MenuWorldController {
                 LOGGER.info("[snow] menu world reset disabled by config");
                 return;
             }
-            java.nio.file.Path source = minecraft.gameDirectory.toPath().resolve(sourceText)
-                    .normalize();
+            java.nio.file.Path source = resolveSource(minecraft, sourceText);
             java.nio.file.Path target = minecraft.gameDirectory.toPath()
                     .resolve("saves").resolve(WORLD_FOLDER);
             if (!java.nio.file.Files.isDirectory(source)) {
@@ -179,6 +180,30 @@ public final class MenuWorldController {
         } catch (Throwable failure) {
             LOGGER.error("[snow] menu world reset failed", failure);
         }
+    }
+
+    /**
+     * Resolves the menu world source against the game directory. Old configs wrote
+     * a single "../" (which pointed inside this instance's folder, not the sibling
+     * instance); when that path is missing, retry it against the instances folder.
+     */
+    private static java.nio.file.Path resolveSource(Minecraft minecraft, String sourceText) {
+        java.nio.file.Path gameDirectory = minecraft.gameDirectory.toPath();
+        java.nio.file.Path source = gameDirectory.resolve(sourceText).normalize();
+        if (java.nio.file.Files.isDirectory(source) || !sourceText.startsWith("../")) {
+            return source;
+        }
+        java.nio.file.Path instanceFolder = gameDirectory.getParent();
+        java.nio.file.Path instancesFolder = instanceFolder == null ? null : instanceFolder.getParent();
+        if (instancesFolder == null) {
+            return source;
+        }
+        java.nio.file.Path legacy = instancesFolder.resolve(sourceText.substring(3)).normalize();
+        if (java.nio.file.Files.isDirectory(legacy)) {
+            LOGGER.info("[snow] menu world source resolved from legacy config path: {}", legacy);
+            return legacy;
+        }
+        return source;
     }
 
     private static void deleteRecursively(java.nio.file.Path path) throws java.io.IOException {
