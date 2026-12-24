@@ -61,6 +61,11 @@ public final class SnowWorldRules {
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
         snowy = SnowWorldData.of(event.getServer().overworld()).isSnowy();
+        if (snowy) {
+            // Pre-process the spawn-area chunks immediately so the world is snowy
+            // from the moment the player spawns, not only after they walk around.
+            processLoadedChunks(event.getServer().overworld());
+        }
         LOGGER.info("[snow] snowy world rules active={}", snowy);
         if (snowy) {
             ServerLevel overworld = event.getServer().overworld();
@@ -112,7 +117,7 @@ public final class SnowWorldRules {
         if (level.dimension() != net.minecraft.world.level.Level.OVERWORLD) {
             return;
         }
-        if (++weatherCheck % 20 == 0) {
+        if (++weatherCheck % 10 == 0) {
             processLoadedChunks(level);
         }
         if (weatherCheck % 100 != 0) {
@@ -134,8 +139,8 @@ public final class SnowWorldRules {
     private static void processLoadedChunks(ServerLevel level) {
         for (net.minecraft.server.level.ServerPlayer player : level.players()) {
             net.minecraft.world.level.ChunkPos center = player.chunkPosition();
-            for (int dx = -4; dx <= 4; dx++) {
-                for (int dz = -4; dz <= 4; dz++) {
+            for (int dx = -8; dx <= 8; dx++) {
+                for (int dz = -8; dz <= 8; dz++) {
                     int x = center.x + dx;
                     int z = center.z + dz;
                     if (!processed.add(net.minecraft.world.level.ChunkPos.asLong(x, z))) {
