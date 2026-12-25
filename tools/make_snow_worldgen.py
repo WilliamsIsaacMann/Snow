@@ -29,21 +29,22 @@ biome's feature list or vanilla FeatureSorter throws "Feature order cycle found"
 generating the first chunk. Currently every biome lists only its own tree feature (no shared
 placed features at all), so no cycle is possible.
 STATIC SNOW COVER IS WORLDGEN: the custom feature `snow:snow_cover` runs at step 10
-(TOP_LAYER_MODIFICATION, after trees) in every biome and places, on top of every exposed solid
-surface, a 5-block-tall SNOW_BLOCK stack followed by one SNOW layer (layers=1). On trees only
-the topmost tree block of each column (the upper leaves) is covered - lower leaf layers stay
-bare, so the canopy is not turned into striped snow columns. Dynamic accumulation is disabled by
-default (`accumulationEnabled=false` in config); SnowAccumulator only keeps a dressing pass for
-already-generated chunks.
+(TOP_LAYER_MODIFICATION, after trees) in every biome and places, on top of every exposed GROUND
+surface, a 5-block-tall SNOW_BLOCK stack followed by one SNOW layer (layers=1). It skips all
+tree blocks - tree snow is owned by the top_leaf_snow tree decorator. Dynamic accumulation is
+disabled by default (`accumulationEnabled=false` in config); SnowAccumulator only keeps a
+ground-only dressing pass for already-generated chunks.
 
 TALL SPRUCE TREES: every generated spruce (spruce/pine/mega_spruce variants) uses our own
-configured tree features under `snow:tall_*` copied verbatim from vanilla 1.20.1 with the trunk
-placer base_height raised by 5 (spruce 5 -> 10, pine 6 -> 11, mega_spruce 13 -> 18). That adds
-5 spruce logs to the bottom of the trunk while keeping the vanilla crown shape, i.e. the whole
+configured tree features under `snow:tall_*` copied from vanilla 1.20.1 with the trunk placer
+base_height raised by 5 (spruce 5 -> 10, pine 6 -> 11, mega_spruce 13 -> 18; spruce also raises
+foliage_placer trunk_height 1..2 -> 6..7 so its crown height stays identical). That adds 5
+spruce logs to the bottom of the trunk while keeping the vanilla crown shape, i.e. the whole
 tree is 5 blocks taller with the crowns 5 blocks higher above the ground. Each tall tree also
 carries the custom `snow:top_leaf_snow` TreeDecorator: it runs inside the tree placement and
-puts the 5-block snow stack + layer ONLY on the tree's topmost leaf layer (TopLeafSnowDecorator);
-`SnowCoverFeature` at step 10 then only covers the ground/terrain and never the tree leaves.
+puts EXACTLY 1 snow block + 1 snow layer on every top leaf (a leaf with no other leaf above it
+in its column; TopLeafSnowDecorator); `SnowCoverFeature` at step 10 then only covers the ground
+with the 5-block-tall snow layer and never touches tree leaves.
 
 This script only writes JSON resources; it is safe to re-run (deterministic output).
 Usage: python3 Snow/tools/make_snow_worldgen.py
@@ -205,8 +206,8 @@ def biome(features_step9: list[str]) -> dict:
     features: list[list[str]] = [[] for _ in range(11)]
     features[9] = features_step9
     # Step 10 = TOP_LAYER_MODIFICATION, runs after VEGETAL_DECORATION (trees): every exposed
-    # surface gets a 5-block SNOW_BLOCK stack + one SNOW layer; on trees only the topmost leaf
-    # of each column is covered (com.snow.worldgen.SnowCoverFeature).
+    # ground surface gets a 5-block SNOW_BLOCK stack + one SNOW layer (trees are covered by
+    # TopLeafSnowDecorator with 1 snow block + layer per top leaf; com.snow.worldgen.SnowCoverFeature).
     features[10] = ["snow:snow_cover"]
     return {
         "carvers": {"air": []},
@@ -273,9 +274,10 @@ DENSE_SPRUCE_FOREST_TREES = placed_trees(
 # trunk_height by 5 because SpruceFoliagePlacer derives crown height from treeHeight -
 # trunk_height; pine and mega spruce have fixed crown heights). We also add the custom
 # snow:top_leaf_snow decorator to every tall tree (see TOP_LEAF_SNOW_DECORATOR below).
-# Custom tree decorator (com.snow.worldgen.TopLeafSnowDecorator): places the 5-block snow
-# stack + snow layer on ONLY the topmost leaf layer of each generated tree. SnowCoverFeature
-# at step 10 only covers the ground, never the tree blocks.
+# Custom tree decorator (com.snow.worldgen.TopLeafSnowDecorator): places EXACTLY 1 snow block +
+# 1 snow layer on every top leaf of each generated tree (highest leaf in its column with no
+# leaf above it; lower leaf layers under another leaf stay bare). Ground snow (SnowCoverFeature
+# at step 10) is the 5-block-tall layer; SnowCoverFeature never touches tree blocks.
 TOP_LEAF_SNOW_DECORATOR = {"type": "snow:top_leaf_snow"}
 
 TREE_STRAGGLER_PLACEMENT = [

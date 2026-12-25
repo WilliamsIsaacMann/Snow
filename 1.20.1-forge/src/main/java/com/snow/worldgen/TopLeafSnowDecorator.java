@@ -19,27 +19,25 @@ import java.util.concurrent.atomic.AtomicInteger;
  * spruce tree (our {@code snow:tall_*} configured tree features).
  *
  * <p>Runs inside the tree feature itself, after the trunk and leaves were placed, so it knows
- * exactly which leaf blocks belong to this tree ({@link Context#leaves()}). For each horizontal
- * column of the tree it finds the highest leaf, then places the 5-block-tall snow block stack
- * ({@link SnowCoverFeature#SNOW_BLOCK_HEIGHT}) plus one snow layer ONLY on the top leaves - the
- * tree's highest leaf layer (within {@link #TOP_LEAF_MARGIN} blocks of the highest leaf). Lower
- * leaf layers and all trunk logs stay bare, so snow never spawns on every leaf layer.</p>
+ * exactly which leaf blocks belong to this tree ({@link Context#leaves()}). A leaf is a "top
+ * leaf" when it is the highest leaf in its horizontal column - there is no other leaf above it
+ * at any height in that column, and it has open air above it. Every such top leaf (all across
+ * the canopy tiers, not just the very apex of the tree) gets EXACTLY one
+ * {@code minecraft:snow_block} and one snow layer ({@code minecraft:snow}, {@code layers=1})
+ * above it. A leaf that has another leaf somewhere above it is never snowed. Tree snow is
+ * capped at 1 snow block + 1 layer, unlike the 5-block-tall ground snow layer.</p>
  *
  * <p>{@link SnowCoverFeature} at step 10 then only covers the ground/terrain; it deliberately
- * ignores tree blocks so it cannot add snow to lower leaf layers.</p>
+ * ignores tree blocks so it cannot add snow to leaves.</p>
  */
 public class TopLeafSnowDecorator extends TreeDecorator {
     public static final TopLeafSnowDecorator INSTANCE = new TopLeafSnowDecorator();
     public static final Codec<TopLeafSnowDecorator> CODEC = Codec.unit(() -> INSTANCE);
 
-    /**
-     * A column's topmost leaf counts as "top leaves" when it is at most this many blocks below
-     * the highest leaf of the tree. Spruce/mega-pine tiers below the crown start 3+ blocks
-     * lower, so this selects only the top leaf layer.
-     */
-    public static final int TOP_LEAF_MARGIN = 2;
-
+    /** Tree snow on a top leaf is capped at 1 snow block + 1 snow layer (user requirement). */
+    public static final int LEAF_SNOW_BLOCK_HEIGHT = 1;
     private static final int TOP_SNOW_LAYER_COUNT = 1;
+
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final AtomicInteger SNOWED_TREES = new AtomicInteger();
 
@@ -54,33 +52,26 @@ public class TopLeafSnowDecorator extends TreeDecorator {
             if (context.leaves().isEmpty()) {
                 return;
             }
-            // Find the highest leaf block in each horizontal column of this tree.
+            // Highest leaf in each horizontal column of this tree. Any leaf below another leaf
+            // in the same column is NOT a top leaf and gets no snow.
             Map<Long, BlockPos> topLeafByColumn = new HashMap<>();
-            int maxLeafY = Integer.MIN_VALUE;
             for (BlockPos leaf : context.leaves()) {
                 BlockPos pos = leaf.immutable();
-                if (pos.getY() > maxLeafY) {
-                    maxLeafY = pos.getY();
-                }
                 topLeafByColumn.merge(columnKey(pos), pos,
                         (existing, candidate) -> candidate.getY() > existing.getY() ? candidate : existing);
             }
-            // Only the crown: columns whose top leaf is within TOP_LEAF_MARGIN of the highest
-            // leaf of this tree. Every lower leaf layer is skipped untouched.
-            int stacked = 0;
+            // Snow every top leaf (1 snow block + 1 snow layer), provided it has open air above.
+            int capped = 0;
             for (BlockPos topLeaf : topLeafByColumn.values()) {
-                if (topLeaf.getY() < maxLeafY - TOP_LEAF_MARGIN) {
-                    continue;
-                }
-                if (placeSnowStack(context, topLeaf.above())) {
-                    stacked++;
+                if (placeLeafSnow(context, topLeaf)) {
+                    capped++;
                 }
             }
-            if (stacked > 0) {
+            if (capped > 0) {
                 int trees = SNOWED_TREES.incrementAndGet();
                 if (trees == 1 || trees % 1000 == 0) {
-                    LOGGER.info("[snow] top-leaf snow: tree top leaf y={} got {} snow stacks of {} blocks + 1 layer "
-                            + "({} trees decorated)", maxLeafY, stacked, SnowCoverFeature.SNOW_BLOCK_HEIGHT, trees);
+                    LOGGER.info("[snow] top-leaf snow: capped {} top leaves with {} snow block + 1 layer "
+                            + "({} trees decorated)", capped, LEAF_SNOW_BLOCK_HEIGHT, trees);
                 }
             }
         } catch (Throwable failure) {
@@ -88,21 +79,18 @@ public class TopLeafSnowDecorator extends TreeDecorator {
         }
     }
 
-    /** Places up to SNOW_BLOCK_HEIGHT snow blocks from {@code start}, then a snow layer if air is above. */
-    private static boolean placeSnowStack(Context context, BlockPos start) {
-        int blocks = 0;
-        for (int i = 0; i < SnowCoverFeature.SNOW_BLOCK_HEIGHT; i++) {
-            BlockPos pos = start.above(i);
-            if (!context.isAir(pos)) {
-                break;
-            }
-            context.setBlock(pos, Blocks.SNOW_BLOCK.defaultBlockState());
-            blocks++;
-        }
-        if (blocks == 0) {
+    /**
+     * Places exactly one snow block directly above the top leaf and one snow layer above that
+     * block, but only when the space above the leaf is open air (a leaf below a leaf/log or
+     * under a blocked column is skipped).
+     */
+    private static boolean placeLeafSnow(Context context, BlockPos topLeaf) {
+        BlockPos snowPos = topLeaf.above();
+        if (!context.isAir(snowPos)) {
             return false;
         }
-        BlockPos layerPos = start.above(blocks);
+        context.setBlock(snowPos, Blocks.SNOW_BLOCK.defaultBlockState());
+        BlockPos layerPos = snowPos.above();
         if (context.isAir(layerPos)) {
             context.setBlock(layerPos, Blocks.SNOW.defaultBlockState()
                     .setValue(SnowLayerBlock.LAYERS, TOP_SNOW_LAYER_COUNT));

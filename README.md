@@ -105,19 +105,20 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   tree therefore shifts up exactly 5 blocks, with 5 extra spruce logs underneath above the
   ground. Each tall tree also carries the custom tree
   decorator `snow:top_leaf_snow` (`TopLeafSnowDecorator`), which runs inside the tree placement
-  and places the 5-block-tall snow stack + one snow layer **only on the tree's topmost leaf
-  layer** (leaves within 2 blocks of the highest leaf). Lower leaf layers and trunks stay bare.
+  and places exactly **1 snow block + 1 snow layer** above every **top leaf** (the highest
+  leaf in its column, with no leaf above it in that column). Leaves with another leaf above
+  them and trunk logs stay bare.
   **Trees are the only decidous feature**: the grass/fern/flower features (`patch_grass_taiga_2`,
   `patch_large_fern`, `flower_default`) were removed from every biome so no plants spawn at
   all, and `SnowAccumulator` additionally removes any plant left in an already-generated chunk.
-  Tree snow is placed by the custom tree decorator `snow:top_leaf_snow` (see above) on the
-  topmost leaf layer only - never on lower leaf layers. Every biome also lists the worldgen
-  placed feature `snow:snow_cover` at step 10 (`TOP_LAYER_MODIFICATION`, after trees): the
-  custom `SnowCoverFeature` walks each chunk column top-down and, on the exposed ground only
-  (tree blocks are skipped entirely), places a **5-block-tall stack of snow blocks**
-  (`SNOW_BLOCK_HEIGHT = 5`) followed by **one snow layer** (`layers=1`). The ground under a
-  canopy gets its own snow stack when it has air above it, or is replaced by a snow block when
-  a trunk/leaf sits directly on it.
+  Tree snow is placed by the custom tree decorator `snow:top_leaf_snow` (see above): 1 snow
+  block + 1 snow layer on every top leaf (highest leaf per column), never on leaves under
+  another leaf. Every biome also lists the worldgen placed feature `snow:snow_cover` at step 10
+  (`TOP_LAYER_MODIFICATION`, after trees): the custom `SnowCoverFeature` walks each chunk
+  column top-down and, on the exposed ground only (tree blocks are skipped entirely), places a
+  **5-block-tall stack of snow blocks** (`SNOW_BLOCK_HEIGHT = 5`) followed by **one snow
+  layer** (`layers=1`). The ground under a canopy gets its own snow stack when it has air above
+  it, or is replaced by a snow block when a trunk/leaf sits directly on it.
   All three have empty `spawners`/`carvers`, `creature_spawn_probability: 0`, temperature
   -0.5 and white `grass_color`/`foliage_color` so grass and tinted plants render pure white.
   The sky is clear blue (`sky_color: 0x87CEEB`, `fog_color: 0xC9DDFF`) and
@@ -135,8 +136,9 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   (and doubles accumulation attempts if accumulation is enabled).
 - **Static snow cover** (`TopLeafSnowDecorator` + `SnowCoverFeature` at worldgen, plus
   `SnowAccumulator` dressing pass): a 5-block-tall snow block stack + one snow layer on the
-  exposed ground and on only each tree's topmost leaf layer (placed inside tree generation by
-  the decorator). Lower leaf layers are never snowed. For chunks that already existed, the
+  exposed ground; trees get exactly 1 snow block + 1 snow layer on each top leaf (highest leaf
+  per column, placed inside tree generation by the decorator). Leaves with another leaf above
+  them are never snowed. For chunks that already existed, the
   dressing pass applies the ground rule top-down (removing plants, replacing ground under
   trunks/leaves with a snow block, and upgrading the old thin snow layer on grass to the
   5-block stack) and never adds snow to trees. Tree heights and the new cover only apply to
