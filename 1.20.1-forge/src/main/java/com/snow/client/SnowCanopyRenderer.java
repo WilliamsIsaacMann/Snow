@@ -50,12 +50,12 @@ public final class SnowCanopyRenderer {
                     9.5f,
                     new float[] {0.0f, 0.15f, 0.45f, 1.1f, 3.5f, 8.0f, 15.0f, 22.0f, 30.0f},
                     new float[] {0.0f, 0.22f, 0.65f, 0.90f, 1.0f, 1.0f, 0.90f, 0.55f, 0.0f},
-                    16.0f, 0.16f, 0.0085f, 0.00035f, 0.0018f, 0.48f, 0.77f, 0.13f),
+                    24.0f, 0.16f, 0.0085f, 0.00035f, 0.0018f, 0.48f, 0.77f, 0.13f),
             new Layer(
                     4.5f,
                     new float[] {0.0f, 0.10f, 0.28f, 0.65f, 1.5f, 3.2f, 6.5f, 10.5f, 15.0f},
                     new float[] {0.0f, 0.30f, 0.70f, 0.92f, 1.0f, 1.0f, 0.95f, 0.60f, 0.0f},
-                    8.0f, 0.20f, 0.0120f, 0.00050f, 0.0024f, 0.65f, 0.31f, 0.57f)
+                    16.0f, 0.20f, 0.0120f, 0.00050f, 0.0024f, 0.65f, 0.31f, 0.57f)
     };
 
     private static final float[] COS = new float[SEGMENTS + 1];
