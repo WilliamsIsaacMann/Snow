@@ -93,32 +93,41 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   edges ~hundreds of blocks across). It is a custom BiomeSource rather than a `multi_noise`
   explicit list because vanilla treats explicit multi-noise lists as experimental and shows
   the "Experimental Features" screen on world creation.
-  - `snow:snow_fields` - open snow fields with rare lone spruces (`tall_trees_snowy`).
+  - `snow:snow_fields` - open snow fields with rare lone spruces (`spruce_field_trees`).
   - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
   - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
     (`dense_spruce_forest_trees`).
-  **All spruce trees are 5 blocks taller**: every generated tree uses our own configured
-  features `snow:tall_spruce`, `snow:tall_pine` and `snow:tall_mega_spruce` (copies of the
-  vanilla 1.20.1 tree configs with the trunk placer `base_height` raised by 5; the spruce
-  foliage `trunk_height` is raised by 5 too so its crown height stays the same), selected by
-  `snow:tall_trees_taiga` / `snow:tall_trees_old_growth_spruce_taiga`. The whole crown of every
-  tree therefore shifts up exactly 5 blocks, with 5 extra spruce logs underneath above the
-  ground. Each tall tree also carries the custom tree
-  decorator `snow:top_leaf_snow` (`TopLeafSnowDecorator`), which runs inside the tree placement
-  and places exactly **1 snow block + 1 snow layer** above every **top leaf** (the highest
-  leaf in its column, with no leaf above it in that column). Leaves with another leaf above
-  them and trunk logs stay bare.
+  **Trees spawn on the grass block and keep vanilla heights**, varied by forest density and
+  randomness (extra logs inserted at the base; denser forest = taller average tree):
+  - `snow:snow_fields` - original vanilla height (`snow:spruce_0`, extra 0 logs).
+  - `snow:spruce_forest` - `snow:forest_trees`: random extra 0, 1 or 2 logs at the base
+    (average +1; 2/3 spruce, 1/3 pine).
+  - `snow:dense_spruce_forest` - `snow:dense_forest_trees`: random extra 1, 2 or 3 logs at the
+    base (average +2; 4/9 spruce, 2/9 pine, 1/3 mega spruce). The tallest is +3 extra spruce
+    logs from the base.
+  Each species/extra combination (`snow:spruce_0..3`, `snow:pine_0..3`,
+  `snow:mega_spruce_0..3`) is a copy of the vanilla 1.20.1 tree config with `base_height`
+  raised by the extra amount; the spruce foliage `trunk_height` is raised by the same amount
+  so its crown height stays vanilla and the whole tree shifts up by those extra base logs.
+  Pine and mega spruce have fixed crown heights and shift up automatically. Mega spruce no
+  longer alters the ground to podzol, so every tree stands on grass.
+  **Snow burying + tree snow**:
+  - Every biome lists the worldgen placed feature `snow:snow_cover` at step 10
+    (`TOP_LAYER_MODIFICATION`, after trees). `SnowCoverFeature` finds the grass block of each
+    column and fills the **first 5 blocks above the grass block unconditionally with full
+    `snow_block`s** (`SNOW_BLOCK_HEIGHT = 5`), plus **one snow layer** (`layers=1`) on top when
+    that position is open. Tree logs/leaves/plants inside those bottom 5 blocks are overwritten
+    and buried in snow; the grass block itself stays untouched underneath (snow is on top of
+    grass).
+  - The top-leaf snow rule does **not** apply below/inside that snow layer, because everything
+    there is fully covered by snow blocks. Above the snow layer, the custom tree decorator
+    `snow:top_leaf_snow` (`TopLeafSnowDecorator`) puts exactly **1 snow block + 1 snow layer**
+    on every **top leaf** (highest leaf in its horizontal column, with open air above and no
+    leaf above it in that column), across all canopy tiers. Leaves with another leaf above
+    them stay bare.
   **Trees are the only decidous feature**: the grass/fern/flower features (`patch_grass_taiga_2`,
   `patch_large_fern`, `flower_default`) were removed from every biome so no plants spawn at
   all, and `SnowAccumulator` additionally removes any plant left in an already-generated chunk.
-  Tree snow is placed by the custom tree decorator `snow:top_leaf_snow` (see above): 1 snow
-  block + 1 snow layer on every top leaf (highest leaf per column), never on leaves under
-  another leaf. Every biome also lists the worldgen placed feature `snow:snow_cover` at step 10
-  (`TOP_LAYER_MODIFICATION`, after trees): the custom `SnowCoverFeature` walks each chunk
-  column top-down and, on the exposed ground only (tree blocks are skipped entirely), places a
-  **5-block-tall stack of snow blocks** (`SNOW_BLOCK_HEIGHT = 5`) followed by **one snow
-  layer** (`layers=1`). The ground under a canopy gets its own snow stack when it has air above
-  it, or is replaced by a snow block when a trunk/leaf sits directly on it.
   All three have empty `spawners`/`carvers`, `creature_spawn_probability: 0`, temperature
   -0.5 and white `grass_color`/`foliage_color` so grass and tinted plants render pure white.
   The sky is clear blue (`sky_color: 0x87CEEB`, `fog_color: 0xC9DDFF`) and
@@ -135,14 +144,14 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   between LIGHT and HEAVY snowfall phases. HEAVY adds extra snowflake particles around players
   (and doubles accumulation attempts if accumulation is enabled).
 - **Static snow cover** (`TopLeafSnowDecorator` + `SnowCoverFeature` at worldgen, plus
-  `SnowAccumulator` dressing pass): a 5-block-tall snow block stack + one snow layer on the
-  exposed ground; trees get exactly 1 snow block + 1 snow layer on each top leaf (highest leaf
-  per column, placed inside tree generation by the decorator). Leaves with another leaf above
-  them are never snowed. For chunks that already existed, the
-  dressing pass applies the ground rule top-down (removing plants, replacing ground under
-  trunks/leaves with a snow block, and upgrading the old thin snow layer on grass to the
-  5-block stack) and never adds snow to trees. Tree heights and the new cover only apply to
-  newly generated chunks - create a new Snow world (or explore new terrain) to see them.
+  `SnowAccumulator` dressing pass): the first 5 blocks above every grass block are filled
+  unconditionally with snow blocks (burying any tree parts inside that band) plus one snow
+  layer on top. Above the snow layer, every top leaf (highest leaf per column, no leaf above
+  it) gets exactly 1 snow block + 1 snow layer. For chunks that already existed, the dressing
+  pass applies the same ground burying rule top-down (removing plants, overwriting tree parts
+  in the bottom 5 blocks with snow blocks, keeping the grass block underneath) and never adds
+  snow to visible trees. Tree heights and the new cover only apply to newly generated chunks -
+  create a new Snow world (or explore new terrain) to see them.
 - **Dynamic accumulation is DISABLED by default** (`accumulationEnabled: false` in config).
   If re-enabled it is slow and random across all rendered chunks: once per
   `accumulationIntervalTicks` (default 20 ticks) a single random rendered chunk (server view

@@ -22,14 +22,13 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <ul>
  *   <li><b>Static cover (worldgen + dressing pass):</b> the worldgen feature
- *       {@link SnowCoverFeature} places a {@value SnowCoverFeature#SNOW_BLOCK_HEIGHT}-block
- *       tall snow block stack plus one snow layer on top of every exposed ground surface at
- *       chunk generation; tree snow is placed by {@link TopLeafSnowDecorator} on the topmost
- *       leaf layer only. This class keeps the ground rule as a dressing pass for
- *       already-generated chunks: it walks each column top-down and covers the exposed ground
- *       with that stack, ignoring all tree blocks (never adds snow to leaf layers). Ground
- *       directly below a trunk/leaf is replaced with a snow block and leftover plants are
- *       removed. Old thin grass snow layers are upgraded to the stack.</li>
+ *       {@link SnowCoverFeature} fills the first {@value SnowCoverFeature#SNOW_BLOCK_HEIGHT}
+ *       blocks above the grass/terrain surface with full snow blocks plus one snow layer on
+ *       top, burying any tree logs/leaves/plants inside that band. Tree blocks above the snow
+ *       layer get 1 snow block + 1 snow layer on top leaves from {@link TopLeafSnowDecorator}.
+ *       This class keeps the same rule as a dressing pass for already-generated chunks: it
+ *       finds the terrain surface, fills the 5 blocks above it with snow blocks (overwriting
+ *       tree parts below the snow layer), and places the top snow layer if open.</li>
  *   <li><b>Over time (disabled by default):</b> only when {@code accumulationEnabled=true} in
  *       config, a slow random accumulation pass runs across all rendered chunks as described in
  *       {@link SnowWorldConfig}. Default is OFF - the look comes purely from the generated
@@ -118,16 +117,17 @@ public final class SnowAccumulator {
     }
 
     /**
-     * Static ground snow cover for one column, walking from the top down:
+     * Static ground snow cover for one column, matching {@link SnowCoverFeature}:
      * <ul>
-     *   <li>Tree blocks are ignored completely - tree snow was placed at worldgen by
-     *       {@link TopLeafSnowDecorator} on the topmost leaf layer only; this pass never adds
-     *       snow to leaves or logs.</li>
-     *   <li>The exposed ground gets a {@value SnowCoverFeature#SNOW_BLOCK_HEIGHT}-block snow
-     *       stack + snow layer when it has air above it, or is replaced by a snow block when a
-     *       trunk/leaf sits directly on it.</li>
-     *   <li>Plants are removed; old single-layer snow on ground is upgraded to the stack.</li>
+     *   <li>Find the terrain/grass surface by scanning top-down, skipping air, snow, plants
+     *       and all tree blocks.</li>
+     *   <li>Fill the first {@value SnowCoverFeature#SNOW_BLOCK_HEIGHT} blocks above the grass
+     *       with full snow blocks unconditionally - tree logs/leaves, plants and old snow in
+     *       that band are overwritten and buried. The grass block itself is left untouched.</li>
+     *   <li>Place one snow layer on top of the snow block layer when that position is open.</li>
      * </ul>
+     * Tree snow above the snow layer is handled at worldgen by
+     * {@link TopLeafSnowDecorator}; this dressing pass never adds snow to visible leaves.
      */
     private static boolean dressColumn(ServerLevel level, int wx, int wz, int layers) {
         int minY = level.getMinBuildHeight();
@@ -135,10 +135,11 @@ public final class SnowAccumulator {
         int topY = Math.min(maxY - 1, level.getHeight(Heightmap.Types.WORLD_SURFACE, wx, wz) + 2);
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         boolean changed = false;
+        int groundY = Integer.MIN_VALUE;
         for (int y = topY; y >= minY; y--) {
             cursor.set(wx, y, wz);
             BlockState state = level.getBlockState(cursor);
-            if (state.isAir() || state.is(Blocks.SNOW_BLOCK)) {
+            if (state.isAir() || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.SNOW)) {
                 continue;
             }
             if (isPlant(state)) {
@@ -147,76 +148,39 @@ public final class SnowAccumulator {
                 changed = true;
                 continue;
             }
-            if (state.is(Blocks.SNOW)) {
-                // Upgrade the old thin cover (single snow layer on ground) to the 5-block stack.
-                BlockPos below = cursor.below();
-                BlockPos above = cursor.above();
-                if (below.getY() >= minY && isGround(level.getBlockState(below))
-                        && above.getY() < maxY && level.getBlockState(above).isAir()) {
-                    level.setBlock(cursor, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
-                    placeSnowStack(level, above, SnowCoverFeature.SNOW_BLOCK_HEIGHT - 1, layers);
-                    changed = true;
-                }
-                continue;
-            }
             if (isTreePart(state)) {
-                // Trees are decorated separately (top leaf layer only) - never cover leaf layers here.
+                // Skip tree blocks while locating the terrain surface; they are buried below
+                // if they fall inside the 5-block snow layer and are left alone above it.
                 continue;
             }
-            // First non-tree, non-plant solid block from the top is the exposed ground.
-            BlockPos above = cursor.above();
-            if (above.getY() < maxY) {
-                BlockState aboveState = level.getBlockState(above);
-                if (aboveState.isAir()) {
-                    if (placeSnowStack(level, above, SnowCoverFeature.SNOW_BLOCK_HEIGHT, layers) > 0) {
-                        changed = true;
-                    }
-                } else if (isTreePart(aboveState)) {
-                    // Ground directly below a trunk/leaf must not stay bare grass.
-                    level.setBlock(cursor, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
-                    changed = true;
-                }
-            }
+            groundY = y;
             break;
         }
+        if (groundY == Integer.MIN_VALUE) {
+            return changed;
+        }
+        for (int offset = 1; offset <= SnowCoverFeature.SNOW_BLOCK_HEIGHT; offset++) {
+            int snowY = groundY + offset;
+            if (snowY >= maxY) {
+                break;
+            }
+            cursor.set(wx, snowY, wz);
+            BlockState existing = level.getBlockState(cursor);
+            if (!existing.is(Blocks.SNOW_BLOCK)) {
+                level.setBlock(cursor, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
+                changed = true;
+            }
+        }
+        int layerY = groundY + SnowCoverFeature.SNOW_BLOCK_HEIGHT + 1;
+        if (layerY < maxY) {
+            cursor.set(wx, layerY, wz);
+            BlockState layerState = level.getBlockState(cursor);
+            if (layerState.isAir() || isPlant(layerState)) {
+                level.setBlock(cursor, snowLayers(layers), 2);
+                changed = true;
+            }
+        }
         return changed;
-    }
-
-    /**
-     * Places up to {@code blockCount} full snow blocks starting at {@code start} and one snow
-     * layer ({@code layers} layers) on top. Stops early when a non-replaceable block is in the
-     * way. Returns the number of snow blocks placed.
-     */
-    private static int placeSnowStack(ServerLevel level, BlockPos start, int blockCount, int layers) {
-        int maxY = level.getMaxBuildHeight();
-        int blocks = 0;
-        for (int i = 0; i < blockCount; i++) {
-            BlockPos pos = start.above(i);
-            if (pos.getY() >= maxY) {
-                break;
-            }
-            BlockState state = level.getBlockState(pos);
-            if (!state.isAir() && !isPlant(state)) {
-                break;
-            }
-            level.setBlock(pos, Blocks.SNOW_BLOCK.defaultBlockState(), 2);
-            blocks++;
-        }
-        if (blocks > 0) {
-            BlockPos layerPos = start.above(blocks);
-            if (layerPos.getY() < maxY) {
-                BlockState layerState = level.getBlockState(layerPos);
-                if (layerState.isAir() || isPlant(layerState)) {
-                    level.setBlock(layerPos, snowLayers(layers), 2);
-                }
-            }
-        }
-        return blocks;
-    }
-
-    private static boolean isGround(BlockState state) {
-        // BlockTags.DIRT includes grass_block, dirt, podzol (mega spruce alter_ground), etc.
-        return state.is(BlockTags.DIRT) || state.is(Blocks.STONE);
     }
 
     private static BlockState snowLayers(int layers) {

@@ -5,11 +5,10 @@ Everything lives under 1.20.1-forge/src/main/resources/data/:
   snow/worldgen/noise_settings/snowy_wilderness.json   (terrain shape + surface rules)
   snow/worldgen/world_preset/snowy_wilderness.json      (dimensions: custom overworld + vanilla nether/end)
   snow/worldgen/biome/{snow_fields,spruce_forest,dense_spruce_forest}.json
-  snow/worldgen/placed_feature/{spruce_forest_trees,dense_spruce_forest_trees,snow_cover,
-                                tall_spruce_checked,tall_pine_checked,tall_mega_spruce_checked,
-                                tall_trees_snowy}.json
-  snow/worldgen/configured_feature/{snow_cover,tall_spruce,tall_pine,tall_mega_spruce,
-                                    tall_trees_taiga,tall_trees_old_growth_spruce_taiga}.json
+  snow/worldgen/placed_feature/{spruce_field_trees,spruce_forest_trees,
+                                dense_spruce_forest_trees,snow_cover}.json
+  snow/worldgen/configured_feature/{snow_cover,spruce_0..3,pine_0..3,mega_spruce_0..3,
+                                    forest_trees,dense_forest_trees}.json
   minecraft/tags/worldgen/world_preset/normal.json      (adds our preset to the world-type list)
 
 The terrain is a gentle 2D field surface (no 3D cave noise; default fluid is air, carvers are
@@ -29,22 +28,25 @@ biome's feature list or vanilla FeatureSorter throws "Feature order cycle found"
 generating the first chunk. Currently every biome lists only its own tree feature (no shared
 placed features at all), so no cycle is possible.
 STATIC SNOW COVER IS WORLDGEN: the custom feature `snow:snow_cover` runs at step 10
-(TOP_LAYER_MODIFICATION, after trees) in every biome and places, on top of every exposed GROUND
-surface, a 5-block-tall SNOW_BLOCK stack followed by one SNOW layer (layers=1). It skips all
-tree blocks - tree snow is owned by the top_leaf_snow tree decorator. Dynamic accumulation is
-disabled by default (`accumulationEnabled=false` in config); SnowAccumulator only keeps a
-ground-only dressing pass for already-generated chunks.
+(TOP_LAYER_MODIFICATION, after trees) in every biome and fills the first 5 blocks above the
+terrain/grass surface with full SNOW_BLOCKs, plus one SNOW layer (layers=1) on top. This fill
+is unconditional: tree logs/leaves/plants inside the 5-block band are overwritten and buried in
+snow. The grass block itself is left untouched underneath. Tree blocks above the snow layer get
+1 snow block + 1 snow layer on every top leaf (highest leaf per column, with air above) from
+the `snow:top_leaf_snow` tree decorator; leaves below/inside the snow layer do not use the
+top-leaf rule because they are covered fully by snow blocks. Dynamic accumulation is disabled
+by default (`accumulationEnabled=false` in config); SnowAccumulator mirrors the same ground
+burying rule for already-generated chunks.
 
-TALL SPRUCE TREES: every generated spruce (spruce/pine/mega_spruce variants) uses our own
-configured tree features under `snow:tall_*` copied from vanilla 1.20.1 with the trunk placer
-base_height raised by 5 (spruce 5 -> 10, pine 6 -> 11, mega_spruce 13 -> 18; spruce also raises
-foliage_placer trunk_height 1..2 -> 6..7 so its crown height stays identical). That adds 5
-spruce logs to the bottom of the trunk while keeping the vanilla crown shape, i.e. the whole
-tree is 5 blocks taller with the crowns 5 blocks higher above the ground. Each tall tree also
-carries the custom `snow:top_leaf_snow` TreeDecorator: it runs inside the tree placement and
-puts EXACTLY 1 snow block + 1 snow layer on every top leaf (a leaf with no other leaf above it
-in its column; TopLeafSnowDecorator); `SnowCoverFeature` at step 10 then only covers the ground
-with the 5-block-tall snow layer and never touches tree leaves.
+TREE HEIGHTS BY FOREST DENSITY: trees spawn on the grass block at vanilla height (no global
++5 shift) with height varied by forest density + randomness:
+  * snow_fields: vanilla height (extra 0).
+  * spruce_forest: random extra 0..2 logs at the base (avg +1; 2/3 spruce, 1/3 pine).
+  * dense_spruce_forest: random extra 1..3 logs at the base (avg +2; 4/9 spruce, 2/9 pine,
+    1/3 mega spruce) - tallest is +3 spruce logs from base.
+Extra logs are inserted at the base by raising base_height by `extra`; spruce also raises
+foliage_placer trunk_height by `extra` so its crown height stays vanilla and the whole tree
+shifts up. Pine/mega_spruce crown heights are fixed, so their crowns shift up automatically.
 
 This script only writes JSON resources; it is safe to re-run (deterministic output).
 Usage: python3 Snow/tools/make_snow_worldgen.py
@@ -232,7 +234,7 @@ def biome(features_step9: list[str]) -> dict:
 
 
 SNOW_FIELDS = biome([
-    "snow:tall_trees_snowy",          # rare lone tall spruces in the open fields (no plants)
+    "snow:spruce_field_trees",        # rare lone vanilla-height spruces in the open fields
 ])
 SPRUCE_FOREST = biome([
     "snow:spruce_forest_trees",       # trees only: grass/fern/flower features are removed
@@ -261,26 +263,23 @@ def placed_trees(feature: str, distribution: list[tuple[int, int]]) -> dict:
     }
 
 
-SPRUCE_FOREST_TREES = placed_trees("snow:tall_trees_taiga", [(4, 3), (5, 4), (6, 3)])
+SPRUCE_FOREST_TREES = placed_trees("snow:forest_trees", [(4, 3), (5, 4), (6, 3)])
 DENSE_SPRUCE_FOREST_TREES = placed_trees(
-    "snow:tall_trees_old_growth_spruce_taiga", [(8, 2), (9, 3), (10, 2)]
+    "snow:dense_forest_trees", [(8, 2), (9, 3), (10, 2)]
 )
 
-# --------------------------------------------------------------------------- tall spruce trees
-# The user asked for every spruce tree to get 5 extra spruce logs at the bottom (above the
-# ground), making it 5 blocks taller. We copy the vanilla 1.20.1 configured tree features and
-# raise the trunk placer's base_height by 5, keeping each crown height the same so the whole
-# crown shifts up by exactly 5 with 5 extra logs underneath (spruce also raises its
-# trunk_height by 5 because SpruceFoliagePlacer derives crown height from treeHeight -
-# trunk_height; pine and mega spruce have fixed crown heights). We also add the custom
-# snow:top_leaf_snow decorator to every tall tree (see TOP_LEAF_SNOW_DECORATOR below).
-# Custom tree decorator (com.snow.worldgen.TopLeafSnowDecorator): places EXACTLY 1 snow block +
-# 1 snow layer on every top leaf of each generated tree (highest leaf in its column with no
-# leaf above it; lower leaf layers under another leaf stay bare). Ground snow (SnowCoverFeature
-# at step 10) is the 5-block-tall layer; SnowCoverFeature never touches tree blocks.
+# --------------------------------------------------------------------------- tree heights by forest density
+# Vanilla 1.20.1 tree configs copied per species with `extra` (0..3) spruce logs inserted at
+# the base. For normal spruce, SpruceFoliagePlacer.foliageHeight = max(4, treeHeight -
+# trunk_height), so trunk_height is also raised by `extra` to keep the crown height identical
+# and shift the whole tree up. Pine (3..4) and mega spruce (13..17) have fixed crown heights,
+# so raising base_height shifts their crowns up by `extra` automatically. All trees carry the
+# top_leaf_snow decorator (1 snow block + layer on every top leaf above the ground snow layer).
 TOP_LEAF_SNOW_DECORATOR = {"type": "snow:top_leaf_snow"}
+TREE_SPECIES = ("spruce", "pine", "mega_spruce")
+TREE_EXTRA_LOGS = (0, 1, 2, 3)
 
-TREE_STRAGGLER_PLACEMENT = [
+TREE_SAPLING_CHECK = [
     {
         "type": "minecraft:block_predicate_filter",
         "predicate": {
@@ -340,105 +339,107 @@ def spruce_tree(
 
 _TWO_LAYER_SIZE = {"type": "minecraft:two_layers_feature_size", "limit": 2, "lower_size": 0, "upper_size": 2}
 
-# vanilla spruce: base_height 5 -> 10 (+5 logs). SpruceFoliagePlacer.foliageHeight =
-# max(4, treeHeight - trunk_height.sample), so raising trunk_height 1..2 -> 6..7 keeps the
-# crown height identical and shifts the whole crown up by exactly 5 (5 extra logs at the bottom).
-TALL_SPRUCE = spruce_tree(
-    foliage_placer={
-        "type": "minecraft:spruce_foliage_placer",
-        "offset": uniform(0, 2),
-        "radius": uniform(2, 3),
-        "trunk_height": uniform(6, 7),
-    },
-    trunk_placer={
-        "type": "minecraft:straight_trunk_placer",
-        "base_height": 10,
-        "height_rand_a": 2,
-        "height_rand_b": 1,
-    },
-    minimum_size=_TWO_LAYER_SIZE,
-    decorators=[TOP_LEAF_SNOW_DECORATOR],
-)
 
-# vanilla pine: base_height 6 -> 11 (+5 logs); pine foliage height is fixed (3..4), so the
-# whole crown shifts up by 5 automatically (5 extra logs at the bottom).
-TALL_PINE = spruce_tree(
-    foliage_placer={
-        "type": "minecraft:pine_foliage_placer",
-        "height": uniform(3, 4),
-        "offset": 1,
-        "radius": 1,
-    },
-    trunk_placer={
-        "type": "minecraft:straight_trunk_placer",
-        "base_height": 11,
-        "height_rand_a": 4,
-        "height_rand_b": 0,
-    },
-    minimum_size=_TWO_LAYER_SIZE,
-    decorators=[TOP_LEAF_SNOW_DECORATOR],
-)
-
-# vanilla mega_spruce: giant_trunk_placer base_height 13 -> 18 (+5 logs); mega-pine crown
-# height is fixed (13..17), so the whole crown shifts up by 5 automatically. Keeps alter_ground
-# podzol + adds the top-leaf snow decorator.
-TALL_MEGA_SPRUCE = spruce_tree(
-    foliage_placer={
-        "type": "minecraft:mega_pine_foliage_placer",
-        "crown_height": uniform(13, 17),
-        "offset": 0,
-        "radius": 0,
-    },
-    trunk_placer={
-        "type": "minecraft:giant_trunk_placer",
-        "base_height": 18,
-        "height_rand_a": 2,
-        "height_rand_b": 14,
-    },
-    minimum_size={"type": "minecraft:two_layers_feature_size", "limit": 1, "lower_size": 1, "upper_size": 2},
-    decorators=[
-        {
-            "type": "minecraft:alter_ground",
-            "provider": {
-                "type": "minecraft:simple_state_provider",
-                "state": {"Name": "minecraft:podzol", "Properties": {"snowy": "false"}},
+def tree_config(species: str, extra: int) -> dict:
+    if species == "spruce":
+        return spruce_tree(
+            foliage_placer={
+                "type": "minecraft:spruce_foliage_placer",
+                "offset": uniform(0, 2),
+                "radius": uniform(2, 3),
+                "trunk_height": uniform(1 + extra, 2 + extra),
             },
-        },
-        TOP_LEAF_SNOW_DECORATOR,
-    ],
-    ignore_vines=False,
-)
+            trunk_placer={
+                "type": "minecraft:straight_trunk_placer",
+                "base_height": 5 + extra,
+                "height_rand_a": 2,
+                "height_rand_b": 1,
+            },
+            minimum_size=_TWO_LAYER_SIZE,
+            decorators=[TOP_LEAF_SNOW_DECORATOR],
+        )
+    if species == "pine":
+        return spruce_tree(
+            foliage_placer={
+                "type": "minecraft:pine_foliage_placer",
+                "height": uniform(3, 4),
+                "offset": 1,
+                "radius": 1,
+            },
+            trunk_placer={
+                "type": "minecraft:straight_trunk_placer",
+                "base_height": 6 + extra,
+                "height_rand_a": 4,
+                "height_rand_b": 0,
+            },
+            minimum_size=_TWO_LAYER_SIZE,
+            decorators=[TOP_LEAF_SNOW_DECORATOR],
+        )
+    if species == "mega_spruce":
+        return spruce_tree(
+            foliage_placer={
+                "type": "minecraft:mega_pine_foliage_placer",
+                "crown_height": uniform(13, 17),
+                "offset": 0,
+                "radius": 0,
+            },
+            trunk_placer={
+                "type": "minecraft:giant_trunk_placer",
+                "base_height": 13 + extra,
+                "height_rand_a": 2,
+                "height_rand_b": 14,
+            },
+            minimum_size={"type": "minecraft:two_layers_feature_size", "limit": 1, "lower_size": 1, "upper_size": 2},
+            decorators=[TOP_LEAF_SNOW_DECORATOR],
+            ignore_vines=False,
+        )
+    raise ValueError(f"unknown tree species: {species}")
 
 
-def checked_tree(configured_feature: str) -> dict:
-    return {"feature": configured_feature, "placement": list(TREE_STRAGGLER_PLACEMENT)}
-
-
-TALL_SPRUCE_CHECKED = checked_tree("snow:tall_spruce")
-TALL_PINE_CHECKED = checked_tree("snow:tall_pine")
-TALL_MEGA_SPRUCE_CHECKED = checked_tree("snow:tall_mega_spruce")
-
-TALL_TREES_TAIGA = {
-    "type": "minecraft:random_selector",
-    "config": {
-        "default": "snow:tall_spruce_checked",
-        "features": [{"chance": 0.33333334, "feature": "snow:tall_pine_checked"}],
-    },
+TREE_CONFIGS = {
+    f"snow:{species}_{extra}": tree_config(species, extra)
+    for species in TREE_SPECIES
+    for extra in TREE_EXTRA_LOGS
 }
-TALL_TREES_OLD_GROWTH_SPRUCE_TAIGA = {
-    "type": "minecraft:random_selector",
-    "config": {
-        "default": "snow:tall_spruce_checked",
-        "features": [
-            {"chance": 0.33333334, "feature": "snow:tall_mega_spruce_checked"},
-            {"chance": 0.33333334, "feature": "snow:tall_pine_checked"},
-        ],
-    },
-}
 
-# Vanilla trees_snowy placement (mostly 0, rare 1 tree per chunk) pointing at snow:tall_spruce.
-TALL_TREES_SNOWY = {
-    "feature": "snow:tall_spruce",
+
+def checked_variant(species: str, extra: int) -> dict:
+    return {
+        "feature": f"snow:{species}_{extra}",
+        "placement": list(TREE_SAPLING_CHECK),
+    }
+
+
+def tree_selector(entries: list[tuple[str, int]]) -> dict:
+    return {
+        "type": "minecraft:simple_random_selector",
+        "config": {"features": [checked_variant(species, extra) for species, extra in entries]},
+    }
+
+
+# Density distributions (average extra logs strictly increase with density; max +3 in dense):
+# - fields: 0 extra (original vanilla height) -> handled by SPRUCE_FIELD_TREES.
+# - forest: extra 0/1/2 uniform, species 2/3 spruce + 1/3 pine -> average +1 log.
+# - dense:  extra 1/2/3 uniform, species 4/9 spruce + 2/9 pine + 1/3 mega -> average +2 logs.
+FOREST_TREE_ENTRIES = [
+    (species, extra)
+    for extra in (0, 1, 2)
+    for species, weight in (("spruce", 2), ("pine", 1))
+    for _ in range(weight)
+]
+DENSE_FOREST_TREE_ENTRIES = [
+    (species, extra)
+    for extra in (1, 2, 3)
+    for species, weight in (("spruce", 4), ("pine", 2), ("mega_spruce", 3))
+    for _ in range(weight)
+]
+FOREST_TREES = tree_selector(FOREST_TREE_ENTRIES)
+DENSE_FOREST_TREES = tree_selector(DENSE_FOREST_TREE_ENTRIES)
+
+# Vanilla trees_snowy placement (mostly 0, rare 1 tree per chunk) pointing at snow:spruce_0
+# (original vanilla height, 0 extra logs).
+SPRUCE_FIELD_TREES = {
+    "feature": "snow:spruce_0",
     "placement": [
         {
             "type": "minecraft:count",
@@ -454,7 +455,7 @@ TALL_TREES_SNOWY = {
         {"type": "minecraft:surface_water_depth_filter", "max_water_depth": 0},
         {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"},
         {"type": "minecraft:biome"},
-        *TREE_STRAGGLER_PLACEMENT,
+        *TREE_SAPLING_CHECK,
     ],
 }
 
@@ -522,20 +523,13 @@ def main() -> None:
     write_json(DATA / "snow/worldgen/biome/snow_fields.json", SNOW_FIELDS)
     write_json(DATA / "snow/worldgen/biome/spruce_forest.json", SPRUCE_FOREST)
     write_json(DATA / "snow/worldgen/biome/dense_spruce_forest.json", DENSE_SPRUCE_FOREST)
+    write_json(DATA / "snow/worldgen/placed_feature/spruce_field_trees.json", SPRUCE_FIELD_TREES)
     write_json(DATA / "snow/worldgen/placed_feature/spruce_forest_trees.json", SPRUCE_FOREST_TREES)
     write_json(DATA / "snow/worldgen/placed_feature/dense_spruce_forest_trees.json", DENSE_SPRUCE_FOREST_TREES)
-    write_json(DATA / "snow/worldgen/placed_feature/tall_spruce_checked.json", TALL_SPRUCE_CHECKED)
-    write_json(DATA / "snow/worldgen/placed_feature/tall_pine_checked.json", TALL_PINE_CHECKED)
-    write_json(DATA / "snow/worldgen/placed_feature/tall_mega_spruce_checked.json", TALL_MEGA_SPRUCE_CHECKED)
-    write_json(DATA / "snow/worldgen/placed_feature/tall_trees_snowy.json", TALL_TREES_SNOWY)
-    write_json(DATA / "snow/worldgen/configured_feature/tall_spruce.json", TALL_SPRUCE)
-    write_json(DATA / "snow/worldgen/configured_feature/tall_pine.json", TALL_PINE)
-    write_json(DATA / "snow/worldgen/configured_feature/tall_mega_spruce.json", TALL_MEGA_SPRUCE)
-    write_json(DATA / "snow/worldgen/configured_feature/tall_trees_taiga.json", TALL_TREES_TAIGA)
-    write_json(
-        DATA / "snow/worldgen/configured_feature/tall_trees_old_growth_spruce_taiga.json",
-        TALL_TREES_OLD_GROWTH_SPRUCE_TAIGA,
-    )
+    for key, payload in TREE_CONFIGS.items():
+        write_json(DATA / f"snow/worldgen/configured_feature/{key.removeprefix('snow:')}.json", payload)
+    write_json(DATA / "snow/worldgen/configured_feature/forest_trees.json", FOREST_TREES)
+    write_json(DATA / "snow/worldgen/configured_feature/dense_forest_trees.json", DENSE_FOREST_TREES)
     write_json(DATA / "snow/worldgen/placed_feature/snow_cover.json", SNOW_COVER)
     write_json(DATA / "snow/worldgen/configured_feature/snow_cover.json", SNOW_COVER_CONFIGURED)
     # add our preset to the normal world type selector without replacing vanilla presets

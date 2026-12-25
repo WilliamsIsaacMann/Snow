@@ -49,8 +49,8 @@ public final class SnowWorldGen {
 
     /**
      * Custom tree decorator {@code snow:top_leaf_snow} (registered on the mod bus by SnowMod).
-     * Attached to our tall spruce/pine/mega-spruce tree configs so only the topmost leaf layer
-     * of each tree gets the 5-block snow stack + snow layer.
+     * Attached to every generated spruce/pine/mega-spruce tree config so every top leaf above
+     * the 5-block ground snow layer gets exactly 1 snow block + 1 snow layer.
      */
     public static final DeferredRegister<TreeDecoratorType<?>> TREE_DECORATORS =
             DeferredRegister.create(Registries.TREE_DECORATOR_TYPE, NAMESPACE);
