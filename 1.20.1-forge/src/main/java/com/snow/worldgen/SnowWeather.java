@@ -385,7 +385,7 @@ public final class SnowWeather {
     }
 
     /** Steady-state accumulation passes per tick (1 / interval); 0 for plain snow. */
-    public static double accumulationRate(SnowWorldConfig config, Kind kind) {
+    public static double accumulationRate(Kind kind, SnowWorldConfig config) {
         int interval = accumulationIntervalTicks(config, kind);
         return interval > 0 ? 1.0 / (double) interval : 0.0;
     }
@@ -394,7 +394,7 @@ public final class SnowWeather {
      * Steady-state extra snowflake particles per tick per player (config values are per 2-tick
      * pulse). Blizzard is deliberately denser than heavy snow.
      */
-    public static double particleRate(SnowWorldConfig config, Kind kind) {
+    public static double particleRate(Kind kind, SnowWorldConfig config) {
         return switch (kind) {
             case SNOW, MEDIUM_SNOW -> 0.0;
             case HEAVY_SNOW -> config.stormSnowParticlesPerPulse / 2.0;
