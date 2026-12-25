@@ -44,10 +44,12 @@ public final class SnowWeatherCommand {
         }
         SnowWeather.Kind current = SnowWeather.current();
         int interval = SnowWeather.accumulationIntervalTicks(SnowWorldConfig.get(), current);
+        int remaining = SnowWeather.remainingTransitionTicks(source.getServer().overworld());
         source.sendSuccess(() -> Component.literal("[Snow] weather is " + current.displayName()
-                + " (" + current.name() + "), speed=" + current.speedMultiplier() + "x, denseTexture="
-                + current.usesDenseTexture() + ", accumulation="
-                + (interval > 0 ? "every " + interval + " ticks" : "never")), false);
+                + " (" + current.name() + "), speed=" + current.speedMultiplier() + "x, density="
+                + current.density() + "x, flowCoherence=" + current.flowCoherence()
+                + ", accumulation=" + (interval > 0 ? "every " + interval + " ticks" : "never")
+                + (remaining > 0 ? ", transitioning (" + remaining + " ticks remaining)" : "")), false);
         return 1;
     }
 
@@ -60,7 +62,8 @@ public final class SnowWeatherCommand {
         if ("next".equalsIgnoreCase(input)) {
             SnowWeather.advance(overworld, "command");
             SnowWeather.Kind next = SnowWeather.current();
-            source.sendSuccess(() -> Component.literal("[Snow] weather advanced to " + next.displayName()), true);
+            source.sendSuccess(() -> Component.literal("[Snow] weather transitioning to " + next.displayName()
+                    + " over " + SnowWeather.remainingTransitionTicks(overworld) + " ticks"), true);
             return 1;
         }
         SnowWeather.Kind kind = SnowWeather.Kind.parse(input);
@@ -71,8 +74,9 @@ public final class SnowWeatherCommand {
         }
         SnowWeather.force(overworld, kind);
         int interval = SnowWeather.accumulationIntervalTicks(SnowWorldConfig.get(), kind);
-        source.sendSuccess(() -> Component.literal("[Snow] weather set to " + kind.displayName()
-                + " (accumulation " + (interval > 0 ? "every " + interval + " ticks" : "never") + ")"), true);
+        source.sendSuccess(() -> Component.literal("[Snow] weather transitioning to " + kind.displayName()
+                + " over " + SnowWeather.remainingTransitionTicks(overworld) + " ticks (accumulation "
+                + (interval > 0 ? "every " + interval + " ticks" : "never") + ")"), true);
         return 1;
     }
 

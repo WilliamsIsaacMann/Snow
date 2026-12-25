@@ -19,17 +19,23 @@ import java.util.Locale;
  *       accumulation.</li>
  *   <li>{@link Kind#MEDIUM_SNOW} - original vanilla snow texture at a faster falling/animation
  *       speed, light snow accumulation every 60 ticks.</li>
- *   <li>{@link Kind#HEAVY_SNOW} - modified, denser snow render (dense weather sheet generated
- *       from the vanilla texture plus extra vanilla snowflake particles) at the same speed as
- *       medium snow, accumulation every 20 ticks.</li>
- *   <li>{@link Kind#BLIZZARD} - same dense render/texture as heavy snow but faster falling
- *       speed, accumulation every 10 ticks.</li>
+ *   <li>{@link Kind#HEAVY_SNOW} - modified, denser snow render (3x dense weather sheet plus
+ *       extra vanilla snowflake particles) at the same speed as medium snow, accumulation every
+ *       20 ticks.</li>
+ *   <li>{@link Kind#BLIZZARD} - denser still (6x weather sheet) with all snow columns flowing in
+ *       the same direction, a faster falling speed and more extra snowflakes, accumulation every
+ *       10 ticks.</li>
  * </ul>
  *
+ * <p>Every change between weather types is a smooth transition over
+ * {@code weatherTransitionTicks} (default 200 ticks = 10 seconds): the client interpolates
+ * speed, density/texture and flow coherence, and the server interpolates the accumulation and
+ * extra-particle rates, so weather transforms naturally instead of snapping to the new speed
+ * and texture.</p>
+ *
  * <p>Only rain (never thunder/lightning) is used so the cold biome renders it as snow. The snowy
- * state is re-asserted periodically if anything else clears it. The current weather type is
- * synced to clients by {@link SnowWeatherNet} so the client-side vanilla snow renderer can apply
- * the speed and dense-texture variations without needing to know about the server rules.</p>
+ * state is re-asserted periodically if anything else clears it. Weather state and transition
+ * duration are synced to clients by {@link SnowWeatherNet}.</p>
  */
 public final class SnowWeather {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -38,24 +44,21 @@ public final class SnowWeather {
 
     /** The four Snow weather types, in cycle order. */
     public enum Kind {
-        SNOW("snow", 1.0f, false, false, false),
-        MEDIUM_SNOW("medium snow", 1.6f, false, false, true),
-        HEAVY_SNOW("heavy snow", 1.6f, true, true, true),
-        BLIZZARD("blizzard", 2.6f, true, true, true);
+        SNOW("snow", 1.0f, 1.0f, 0.0f),
+        MEDIUM_SNOW("medium snow", 1.6f, 1.0f, 0.0f),
+        HEAVY_SNOW("heavy snow", 1.6f, 3.0f, 0.0f),
+        BLIZZARD("blizzard", 2.6f, 6.0f, 1.0f);
 
         private final String displayName;
         private final float speedMultiplier;
-        private final boolean denseTexture;
-        private final boolean extraParticles;
-        private final boolean accumulates;
+        private final float density;
+        private final float flowCoherence;
 
-        Kind(String displayName, float speedMultiplier, boolean denseTexture,
-             boolean extraParticles, boolean accumulates) {
+        Kind(String displayName, float speedMultiplier, float density, float flowCoherence) {
             this.displayName = displayName;
             this.speedMultiplier = speedMultiplier;
-            this.denseTexture = denseTexture;
-            this.extraParticles = extraParticles;
-            this.accumulates = accumulates;
+            this.density = density;
+            this.flowCoherence = flowCoherence;
         }
 
         public String displayName() {
@@ -67,19 +70,25 @@ public final class SnowWeather {
             return this.speedMultiplier;
         }
 
-        /** Heavy snow and blizzard use the modified dense snow sheet instead of vanilla's. */
-        public boolean usesDenseTexture() {
-            return this.denseTexture;
+        /**
+         * Relative flake density of the snow weather sheet: 1 = vanilla, 3 = heavy dense sheet,
+         * 6 = blizzard dense sheet. Interpolated smoothly during transitions.
+         */
+        public float density() {
+            return this.density;
         }
 
-        /** Heavy snow and blizzard emit extra vanilla snowflake particles around players. */
-        public boolean emitsExtraParticles() {
-            return this.extraParticles;
+        /**
+         * 0 = vanilla per-column random snow flow; 1 = every snow column animates in the same
+         * flow direction (blizzard). Interpolated smoothly during transitions.
+         */
+        public float flowCoherence() {
+            return this.flowCoherence;
         }
 
-        /** Plain snow never accumulates; medium snow, heavy snow and blizzard do. */
+        /** Plain snow never accumulates steadily; the other types do. */
         public boolean accumulates() {
-            return this.accumulates;
+            return this != SNOW;
         }
 
         public Kind next() {
@@ -107,8 +116,18 @@ public final class SnowWeather {
     private static long nextSwitchAtTick;
     private static long lastReassertTick = Long.MIN_VALUE;
     private static int phaseAgeTicks;
-    private static int accumulationClock;
-    private static int particlePulse;
+
+    // Smooth transition state. The server interpolates accumulation and particle rates over the
+    // same transition duration the client interpolates its visual parameters over.
+    private static long transitionStartTick;
+    private static long transitionEndTick;
+    private static boolean transitionLogged = true;
+    private static double accumulationRateFrom;
+    private static double accumulationRateTo;
+    private static double particleRateFrom;
+    private static double particleRateTo;
+    private static double accumulationCredit;
+    private static double particleCredit;
 
     public static Kind current() {
         return current;
@@ -124,17 +143,25 @@ public final class SnowWeather {
         nextSwitchAtTick = 0L;
         lastReassertTick = Long.MIN_VALUE;
         phaseAgeTicks = 0;
-        accumulationClock = 0;
-        particlePulse = 0;
+        transitionStartTick = 0L;
+        transitionEndTick = 0L;
+        transitionLogged = true;
+        accumulationRateFrom = 0.0;
+        accumulationRateTo = 0.0;
+        particleRateFrom = 0.0;
+        particleRateTo = 0.0;
+        accumulationCredit = 0.0;
+        particleCredit = 0.0;
     }
 
     /**
-     * Called on server start and whenever a player joins: force snowfall and sync the current
-     * phase. The first call starts the cycle at plain {@link Kind#SNOW}; later calls keep the
-     * running phase instead of rerolling it (so a joining player sees the same weather).
+     * Called on server start: force snowfall and begin the weather cycle at plain
+     * {@link Kind#SNOW} with no transition. A player joining later receives a sync packet with
+     * the remaining transition time from {@link #playerJoined(ServerLevel, ServerPlayer)}.
      */
     public static void begin(ServerLevel overworld, String reason) {
         try {
+            SnowWorldConfig config = SnowWorldConfig.get();
             long now = overworld.getGameTime();
             overworld.setWeatherParameters(0, WEATHER_LOCK_TICKS, true, false);
             lastReassertTick = now;
@@ -142,22 +169,48 @@ public final class SnowWeather {
                 started = true;
                 current = Kind.SNOW;
                 phaseAgeTicks = 0;
-                accumulationClock = 0;
-                particlePulse = 0;
-                LOGGER.info("[snow] snowfall forced on (rain=true, thunder=false) starting weather=snow reason={}",
-                        reason);
-                setKind(overworld, Kind.SNOW, reason);
+                accumulationRateFrom = 0.0;
+                accumulationRateTo = accumulationRate(Kind.SNOW, config);
+                particleRateFrom = 0.0;
+                particleRateTo = particleRate(Kind.SNOW, config);
+                accumulationCredit = 0.0;
+                particleCredit = 0.0;
+                transitionStartTick = now;
+                transitionEndTick = now;
+                transitionLogged = true;
+                long duration = duration(config, current, overworld.random);
+                nextSwitchAtTick = now + duration;
+                LOGGER.info("[snow] snowfall forced on (rain=true, thunder=false) starting weather=snow "
+                        + "duration={} ticks reason={}", duration, reason);
+                SnowWeatherNet.broadcast(overworld, current, 0);
             } else {
-                SnowWorldConfig config = SnowWorldConfig.get();
-                long remaining = Math.max(0L, nextSwitchAtTick - now);
-                LOGGER.info("[snow] snowfall re-forced for existing weather={} ({}), phaseAge={} ticks, "
-                                + "next switch in ~{} ticks, accumulation every {} ticks reason={}",
-                        current.displayName(), current.name(), phaseAgeTicks, remaining,
-                        accumulationIntervalTicks(config, current), reason);
-                SnowWeatherNet.broadcast(overworld, current);
+                int remaining = remainingTransitionTicks(now);
+                LOGGER.info("[snow] snowfall re-forced for existing weather={} phaseAge={} ticks "
+                        + "transitionRemaining={} ticks reason={}",
+                        current.displayName(), phaseAgeTicks, remaining, reason);
+                SnowWeatherNet.broadcast(overworld, current, remaining);
             }
         } catch (Throwable failure) {
             LOGGER.error("[snow] failed to start snowfall", failure);
+        }
+    }
+
+    /** Called when a player joins: force weather and sync the current state to that player. */
+    public static void playerJoined(ServerLevel overworld, ServerPlayer player) {
+        try {
+            if (!started) {
+                begin(overworld, "player joined before weather started");
+            }
+            long now = overworld.getGameTime();
+            overworld.setWeatherParameters(0, WEATHER_LOCK_TICKS, true, false);
+            lastReassertTick = now;
+            int remaining = remainingTransitionTicks(now);
+            SnowWeatherNet.send(player, current, remaining);
+            LOGGER.info("[snow] synced weather={} phaseAge={} ticks transitionRemaining={} ticks to {}",
+                    current.displayName(), phaseAgeTicks, remaining,
+                    player.getGameProfile().getName());
+        } catch (Throwable failure) {
+            LOGGER.error("[snow] player join weather sync failed", failure);
         }
     }
 
@@ -183,24 +236,50 @@ public final class SnowWeather {
             }
             SnowWorldConfig config = SnowWorldConfig.get();
             phaseAgeTicks++;
-            accumulationClock++;
-            int interval = accumulationIntervalTicks(config, current);
-            if (interval > 0 && accumulationClock >= interval) {
-                accumulationClock = 0;
+            double progress = transitionProgress(now);
+            if (!transitionLogged && now >= transitionEndTick) {
+                transitionLogged = true;
+                LOGGER.info("[snow] weather transition complete: {} (speed={}x, density={}, flowCoherence={}, "
+                                + "accumulationEvery={} ticks, extraParticles={}/tick)",
+                        current.displayName(), current.speedMultiplier(), current.density(),
+                        current.flowCoherence(), accumulationIntervalTicks(config, current),
+                        particleRate(current, config));
+            }
+
+            // Smoothly interpolated accumulation rate (passes per tick). Plain snow's target rate
+            // is 0, so it never accumulates; transitions ramp the rate instead of snapping.
+            double accRate = lerp(accumulationRateFrom, accumulationRateTo, progress);
+            accumulationCredit += accRate;
+            int passes = 0;
+            while (accumulationCredit >= 1.0 && passes < 8) {
+                accumulationCredit -= 1.0;
+                passes++;
                 SnowAccumulator.accumulateAroundPlayers(overworld);
             }
-            if (current.emitsExtraParticles()) {
-                particlePulse++;
-                if (particlePulse % 2 == 0) {
-                    emitStormSnow(overworld, config);
-                }
+            if (accumulationCredit >= 1.0) {
+                accumulationCredit = 1.0; // safety cap
+            }
+
+            // Smoothly interpolated extra snowflake particle rate (particles per tick per player).
+            double pRate = lerp(particleRateFrom, particleRateTo, progress);
+            particleCredit += pRate;
+            int particleCount = (int) Math.floor(particleCredit);
+            if (particleCount > 64) {
+                particleCount = 64;
+            }
+            particleCredit -= particleCount;
+            if (particleCredit > 1.0) {
+                particleCredit = 1.0;
+            }
+            if (particleCount > 0) {
+                emitStormSnow(overworld, config, particleCount);
             }
         } catch (Throwable failure) {
             LOGGER.error("[snow] weather tick failed", failure);
         }
     }
 
-    /** Command: force a weather type immediately and restart its phase timer. */
+    /** Command: transition to a weather type immediately (smoothly) and restart its timer. */
     public static void force(ServerLevel overworld, Kind kind) {
         if (!started) {
             begin(overworld, "command");
@@ -208,25 +287,64 @@ public final class SnowWeather {
         setKind(overworld, kind, "command");
     }
 
-    /** Command: move to the next weather type now. */
+    /** Command/timer: transition to the next weather type now. */
     public static void advance(ServerLevel overworld, String reason) {
         setKind(overworld, current.next(), reason);
     }
 
     private static void setKind(ServerLevel overworld, Kind kind, String reason) {
         SnowWorldConfig config = SnowWorldConfig.get();
+        long now = overworld.getGameTime();
+        double progress = transitionProgress(now);
+        double oldAccumulationRate = lerp(accumulationRateFrom, accumulationRateTo, progress);
+        double oldParticleRate = lerp(particleRateFrom, particleRateTo, progress);
+
         current = kind;
+        accumulationRateFrom = oldAccumulationRate;
+        accumulationRateTo = accumulationRate(kind, config);
+        particleRateFrom = oldParticleRate;
+        particleRateTo = particleRate(kind, config);
+
+        int transitionTicks = Math.max(0, config.weatherTransitionTicks);
+        transitionStartTick = now;
+        transitionEndTick = now + transitionTicks;
+        transitionLogged = transitionTicks <= 0;
         phaseAgeTicks = 0;
-        accumulationClock = 0;
-        particlePulse = 0;
+
         long duration = duration(config, kind, overworld.random);
-        nextSwitchAtTick = overworld.getGameTime() + duration;
-        LOGGER.info("[snow] weather -> {} ({}), duration={} ticks, speed={}x, denseTexture={}, "
-                        + "extraParticles={}, accumulation={} ticks reason={}",
-                kind.displayName(), kind.name(), duration, kind.speedMultiplier(),
-                kind.usesDenseTexture(), kind.emitsExtraParticles(),
-                accumulationIntervalTicks(config, kind), reason);
-        SnowWeatherNet.broadcast(overworld, kind);
+        nextSwitchAtTick = now + duration;
+        LOGGER.info("[snow] weather -> {} ({}), duration={} ticks, transition={} ticks, speed={}x, "
+                        + "density={}, flowCoherence={}, accumulationEvery={} ticks, "
+                        + "extraParticles={}/tick reason={}",
+                kind.displayName(), kind.name(), duration, transitionTicks, kind.speedMultiplier(),
+                kind.density(), kind.flowCoherence(), accumulationIntervalTicks(config, kind),
+                particleRate(kind, config), reason);
+        SnowWeatherNet.broadcast(overworld, kind, transitionTicks);
+    }
+
+    /** Remaining ticks of the current smooth transition (0 when settled or transitions disabled). */
+    public static int remainingTransitionTicks(ServerLevel level) {
+        return level == null ? 0 : remainingTransitionTicks(level.getGameTime());
+    }
+
+    public static int remainingTransitionTicks(long now) {
+        return (int) Math.max(0L, transitionEndTick - now);
+    }
+
+    private static double transitionProgress(long now) {
+        if (transitionEndTick <= transitionStartTick) {
+            return 1.0;
+        }
+        double progress = (double) (now - transitionStartTick)
+                / (double) (transitionEndTick - transitionStartTick);
+        if (progress <= 0.0) {
+            return 0.0;
+        }
+        if (progress >= 1.0) {
+            return 1.0;
+        }
+        // Smoothstep: slow start, fast middle, slow settle.
+        return progress * progress * (3.0 - 2.0 * progress);
     }
 
     private static long duration(SnowWorldConfig config, Kind kind, RandomSource random) {
@@ -256,7 +374,7 @@ public final class SnowWeather {
         return min + random.nextInt(max - min + 1);
     }
 
-    /** Ticks between accumulation passes for this weather type; 0 means no accumulation. */
+    /** Ticks between steady-state accumulation passes for this weather type; 0 means none. */
     public static int accumulationIntervalTicks(SnowWorldConfig config, Kind kind) {
         return switch (kind) {
             case SNOW -> 0;
@@ -266,9 +384,30 @@ public final class SnowWeather {
         };
     }
 
-    private static void emitStormSnow(ServerLevel level, SnowWorldConfig config) {
-        int count = config.stormSnowParticlesPerPulse;
-        if (count <= 0) {
+    /** Steady-state accumulation passes per tick (1 / interval); 0 for plain snow. */
+    public static double accumulationRate(SnowWorldConfig config, Kind kind) {
+        int interval = accumulationIntervalTicks(config, kind);
+        return interval > 0 ? 1.0 / (double) interval : 0.0;
+    }
+
+    /**
+     * Steady-state extra snowflake particles per tick per player (config values are per 2-tick
+     * pulse). Blizzard is deliberately denser than heavy snow.
+     */
+    public static double particleRate(SnowWorldConfig config, Kind kind) {
+        return switch (kind) {
+            case SNOW, MEDIUM_SNOW -> 0.0;
+            case HEAVY_SNOW -> config.stormSnowParticlesPerPulse / 2.0;
+            case BLIZZARD -> config.blizzardSnowParticlesPerPulse / 2.0;
+        };
+    }
+
+    private static double lerp(double from, double to, double progress) {
+        return from + (to - from) * progress;
+    }
+
+    private static void emitStormSnow(ServerLevel level, SnowWorldConfig config, int countPerPlayer) {
+        if (countPerPlayer <= 0) {
             return;
         }
         double spreadXZ = Math.max(1.0, config.stormSnowParticleRadius * 0.5);
@@ -276,7 +415,7 @@ public final class SnowWeather {
         for (ServerPlayer player : level.players()) {
             level.sendParticles(ParticleTypes.SNOWFLAKE,
                     player.getX(), player.getY() + 8.0, player.getZ(),
-                    count, spreadXZ, spreadY, spreadXZ, 0.02);
+                    countPerPlayer, spreadXZ, spreadY, spreadXZ, 0.02);
         }
     }
 

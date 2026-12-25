@@ -29,11 +29,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *       This class keeps the same rule as a dressing pass for already-generated chunks: it
  *       finds the terrain surface, fills the 5 blocks above it with snow blocks (overwriting
  *       tree parts below the snow layer), and places the top snow layer if open.</li>
- *   <li><b>Over time (weather-driven):</b> {@link SnowWeather} calls the accumulation pass only
- *       during medium snow (every 60 ticks by default), heavy snow (every 20 ticks) and blizzard
- *       (every 10 ticks). Plain snow - and normal vanilla rain/snow in other worlds - never
- *       accumulates. Each pass tries the configured number of random single-column attempts
- *       across all rendered chunks as described in {@link SnowWorldConfig}.</li>
+ *   <li><b>Over time (weather-driven):</b> {@link SnowWeather} drives the accumulation rate
+ *       smoothly: plain snow's rate is 0 (and normal vanilla rain/snow in other worlds never
+ *       accumulates), medium snow accumulates every 60 ticks by default, heavy snow every 20
+ *       ticks and blizzard every 10 ticks, with the rate easing between weather types during
+ *       each weather transition. Each pass tries the configured number of random single-column
+ *       attempts across all rendered chunks as described in {@link SnowWorldConfig}.</li>
  * </ul>
  */
 public final class SnowAccumulator {
@@ -198,16 +199,15 @@ public final class SnowAccumulator {
     }
 
     /**
-     * Runs every weather accumulation interval: a small random number of single-column attempts
-     * chosen across ALL rendered (loaded) chunks around the players. As soon as one checked block
-     * fails a growth condition the pass stops immediately - no further block is tried. Only
-     * medium snow, heavy snow and blizzard accumulate; plain snow never does.
+     * Runs an accumulation pass: a small random number of single-column attempts chosen across
+     * ALL rendered (loaded) chunks around the players. As soon as one checked block fails a
+     * growth condition the pass stops immediately - no further block is tried. {@link SnowWeather}
+     * calls this at a smoothly interpolated rate: plain snow's rate is 0 (never accumulates),
+     * heavy snow and blizzard ramp smoothly between weather types and medium snow is the
+     * slowest accumulating type.
      */
     public static void accumulateAroundPlayers(ServerLevel level) {
         SnowWorldConfig config = SnowWorldConfig.get();
-        if (!SnowWeather.current().accumulates()) {
-            return;
-        }
         try {
             int attempts = config.accumulationAttemptsPerInterval;
             if (attempts <= 0) {

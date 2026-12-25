@@ -6,36 +6,47 @@ import com.snow.client.ClientSnowWeather;
 import com.snow.worldgen.SnowWeather;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Client-side weather visual variations for the four Snow weather types, all built on the
- * original vanilla snow particle render system ({@code LevelRenderer.renderSnowAndRain}):
+ * Client-side weather visual variations and smooth transformations for the four Snow weather
+ * types, all built on the original vanilla snow particle render system
+ * ({@code LevelRenderer.renderSnowAndRain}):
  *
  * <ul>
- *   <li>{@link SnowWeather.Kind#SNOW}: untouched - no ticks or texture changes at all.</li>
- *   <li>{@link SnowWeather.Kind#MEDIUM_SNOW}: the vanilla method runs with a virtual, faster
- *       animation clock ({@code (ticks + partialTicks) * speedMultiplier}); the vanilla snow
- *       texture and method stay exactly the same otherwise.</li>
- *   <li>{@link SnowWeather.Kind#HEAVY_SNOW}: same faster clock as medium snow, and after vanilla
- *       binds its snow sheet the dense modified sheet
- *       ({@code snow:textures/environment/snow_dense.png}) is bound instead.</li>
- *   <li>{@link SnowWeather.Kind#BLIZZARD}: identical to heavy snow plus a faster clock.</li>
+ *   <li>{@link SnowWeather.Kind#SNOW}: untouched - if the interpolated view is plain snow the
+ *       vanilla method runs normally with no cancellation, speed or texture changes.</li>
+ *   <li>{@link SnowWeather.Kind#MEDIUM_SNOW}: vanilla snow texture with the animation clock
+ *       scaled ({@code (ticks + partialTicks) * speedMultiplier}).</li>
+ *   <li>{@link SnowWeather.Kind#HEAVY_SNOW}: 3x dense sheet ({@code snow_dense.png}) at the same
+ *       speed as medium snow.</li>
+ *   <li>{@link SnowWeather.Kind#BLIZZARD}: 6x densest sheet ({@code snow_blizzard.png}), faster
+ *       clock and flow coherence 1: both per-column {@code nextGaussian()} drift calls are
+ *       blended towards fixed values so every snow column animates in the same flow direction
+ *       (downward with the same sideways drift).</li>
  * </ul>
  *
- * <p>The animation speed works by temporarily scaling the renderer's {@code ticks} field and the
- * fractional {@code partialTicks} so {@code ticks + partialTicks} equals the scaled virtual time
- * during the vanilla call; both are restored at RETURN. The per-column hash and UV scroll in
- * vanilla therefore run faster with the original code untouched. The weather kind comes from the
- * server sync packet ({@link ClientSnowWeather}); plain snow/default leaves ticking untouched so
- * normal worlds and the menu world stay vanilla.</p>
+ * <p>Transitions are continuous because {@link ClientSnowWeather} interpolates speed, flake
+ * density and flow coherence over the packet's transition duration. Density is rendered by
+ * cross-fading pre-baked sheets at partial opacity: vanilla -> dense (1..3x) and dense ->
+ * blizzard (3..6x), using two passes only while actually between tiers and one pass when
+ * settled. The two dense sheets are supersets of the vanilla pattern, so common flakes stay
+ * aligned during cross-fades.</p>
+ *
+ * <p>Because extra render passes need to call the vanilla method with different textures and
+ * opacities, this mixin cancels the original call and invokes the shadowed vanilla renderer
+ * itself. A re-entrancy depth guard lets the nested call execute the untouched vanilla body
+ * while the outer call controls the virtual tick clock, active texture, per-pass opacity and
+ * flow coherence. Plain snow never enters this path at all.</p>
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererWeatherMixin {
@@ -43,55 +54,130 @@ public abstract class LevelRendererWeatherMixin {
     private static final String RENDER_WEATHER =
             "renderSnowAndRain(Lnet/minecraft/client/renderer/LightTexture;FDDD)V";
 
+    // Uniform gaussian drift targets used as flow coherence approaches 1 (blizzard). Blending
+    // the vanilla per-column random gaussians towards these values makes every snow column
+    // drift downward and sideways in the same direction instead of each column moving its own
+    // way. Horizontal is gentle (tangential U drift); vertical is negative (downward V drift).
+    private static final double UNIFORM_HORIZONTAL_GAUSSIAN = 0.30d;
+    private static final double UNIFORM_VERTICAL_GAUSSIAN = -0.80d;
+
     @Shadow
     private int ticks;
 
+    @Shadow
+    private void renderSnowAndRain(LightTexture lightTexture, float partialTicks,
+                                   double camX, double camY, double camZ) {
+        throw new AssertionError();
+    }
+
+    /** >0 while the shadowed vanilla renderer is running one of our controlled passes. */
     @Unique
-    private int snow$originalTicks;
+    private int snow$passDepth;
+    /** Texture to bind for the active pass after vanilla's snow bind; null keeps vanilla's. */
     @Unique
-    private boolean snow$ticksScaled;
+    private ResourceLocation snow$activeTexture;
+    /** Current frame's interpolated flow coherence (0 = vanilla random flow, 1 = uniform). */
+    @Unique
+    private float snow$flowCoherence;
     @Unique
     private static boolean snow$errorLogged;
 
-    /**
-     * Scales the animation clock for every non-plain weather type. The only float parameter of
-     * {@code renderSnowAndRain} is {@code partialTicks}; its return value becomes the fractional
-     * part of the virtual tick time while {@link #ticks} carries the whole part.
-     */
-    @ModifyVariable(method = RENDER_WEATHER, at = @At("HEAD"), argsOnly = true, ordinal = 0)
-    private float snow$scaleWeatherClock(float partialTicks) {
-        this.snow$ticksScaled = false;
+    @Inject(method = RENDER_WEATHER, at = @At("HEAD"), cancellable = true)
+    private void snow$renderTransitioningWeather(LightTexture lightTexture, float partialTicks,
+                                                 double camX, double camY, double camZ,
+                                                 CallbackInfo callback) {
+        if (this.snow$passDepth > 0) {
+            return; // nested call from snow$renderPass: let the vanilla body run
+        }
+        ClientSnowWeather.View view;
         try {
-            SnowWeather.Kind kind = ClientSnowWeather.kind();
-            float speed = kind.speedMultiplier();
-            if (kind == SnowWeather.Kind.SNOW || speed <= 1.0f) {
-                return partialTicks;
+            view = ClientSnowWeather.view();
+            if (view.isVanilla()) {
+                return; // plain snow: untouched vanilla path
             }
-            double virtualTicks = ((double) this.ticks + (double) partialTicks) * (double) speed;
-            long whole = (long) Math.floor(virtualTicks);
-            this.snow$originalTicks = this.ticks;
-            this.ticks = (int) whole;
-            this.snow$ticksScaled = true;
-            return (float) (virtualTicks - (double) whole);
         } catch (Throwable failure) {
-            snow$logError("[snow] weather speed hook failed - keeping vanilla snow speed", failure);
-            return partialTicks;
+            snow$logError("[snow] weather view hook failed - keeping vanilla snow", failure);
+            return;
+        }
+        callback.cancel();
+        float[] previousColor = RenderSystem.getShaderColor();
+        float previousRed = previousColor[0];
+        float previousGreen = previousColor[1];
+        float previousBlue = previousColor[2];
+        float previousAlpha = previousColor[3];
+        int savedTicks = this.ticks;
+        try {
+            this.snow$flowCoherence = view.coherence();
+            double virtualTicks = ((double) this.ticks + (double) partialTicks)
+                    * (double) view.speed();
+            long whole = (long) Math.floor(virtualTicks);
+            float fractional = (float) (virtualTicks - (double) whole);
+            this.ticks = (int) whole;
+
+            float density = view.density();
+            if (density <= 1.0001f) {
+                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f);
+            } else if (density < 3.0f) {
+                float t = (density - 1.0f) / 2.0f;
+                if (t <= 0.001f) {
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f);
+                } else if (t >= 0.999f) {
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                            ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
+                } else {
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f - t);
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                            ClientSnowWeather.DENSE_SNOW_TEXTURE, t);
+                }
+            } else if (density < 6.0f) {
+                float t = (density - 3.0f) / 3.0f;
+                if (t <= 0.001f) {
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                            ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
+                } else if (t >= 0.999f) {
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                            ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, 1.0f);
+                } else {
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                            ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f - t);
+                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                            ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, t);
+                }
+            } else {
+                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                        ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, 1.0f);
+            }
+        } catch (Throwable failure) {
+            snow$logError("[snow] weather render hook failed - vanilla snow pass may be incomplete", failure);
+        } finally {
+            this.ticks = savedTicks;
+            this.snow$passDepth = 0;
+            this.snow$activeTexture = null;
+            this.snow$flowCoherence = 0.0f;
+            RenderSystem.setShaderColor(previousRed, previousGreen, previousBlue, previousAlpha);
         }
     }
 
-    @Inject(method = RENDER_WEATHER, at = @At("RETURN"))
-    private void snow$restoreWeatherClock(LightTexture lightTexture, float partialTicks,
-                                          double camX, double camY, double camZ, CallbackInfo callback) {
-        if (this.snow$ticksScaled) {
-            this.ticks = this.snow$originalTicks;
-            this.snow$ticksScaled = false;
+    @Unique
+    private void snow$renderPass(LightTexture lightTexture, float partialTicks, double camX,
+                                 double camY, double camZ, ResourceLocation texture, float alpha) {
+        if (alpha <= 0.001f) {
+            return;
+        }
+        this.snow$activeTexture = texture;
+        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, Math.min(1.0f, alpha));
+        this.snow$passDepth++;
+        try {
+            this.renderSnowAndRain(lightTexture, partialTicks, camX, camY, camZ);
+        } finally {
+            this.snow$passDepth--;
         }
     }
 
     /**
-     * Vanilla binds the rain sheet first and the snow sheet second; after the snow bind, heavy
-     * snow and blizzard swap in the modified dense snow sheet. Plain snow and medium snow keep
-     * the original vanilla snow texture untouched.
+     * Vanilla binds the rain sheet first and the snow sheet second; after the snow bind, swap in
+     * the active transition sheet when this pass has one. Null leaves the vanilla snow texture
+     * untouched (plain snow, medium snow and the vanilla side of a cross-fade).
      */
     @Inject(method = RENDER_WEATHER,
             at = @At(value = "INVOKE",
@@ -99,15 +185,44 @@ public abstract class LevelRendererWeatherMixin {
                             + "ILnet/minecraft/resources/ResourceLocation;)V",
                     ordinal = 1,
                     shift = At.Shift.AFTER))
-    private void snow$useDenseWeatherTexture(LightTexture lightTexture, float partialTicks,
-                                             double camX, double camY, double camZ, CallbackInfo callback) {
+    private void snow$useTransitionTexture(LightTexture lightTexture, float partialTicks,
+                                           double camX, double camY, double camZ, CallbackInfo callback) {
         try {
-            if (ClientSnowWeather.kind().usesDenseTexture()) {
-                RenderSystem.setShaderTexture(0, ClientSnowWeather.DENSE_SNOW_TEXTURE);
+            ResourceLocation texture = this.snow$activeTexture;
+            if (texture != null) {
+                RenderSystem.setShaderTexture(0, texture);
             }
         } catch (Throwable failure) {
             snow$logError("[snow] weather texture hook failed - keeping vanilla snow texture", failure);
         }
+    }
+
+    /** First per-column gaussian: horizontal (U) drift. Blended uniformly for blizzard. */
+    @Redirect(method = RENDER_WEATHER,
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/util/RandomSource;nextGaussian()D",
+                    ordinal = 0))
+    private double snow$blizzardHorizontalDrift(RandomSource random) {
+        double original = random.nextGaussian();
+        float coherence = this.snow$flowCoherence;
+        if (coherence <= 0.0f) {
+            return original;
+        }
+        return original + (UNIFORM_HORIZONTAL_GAUSSIAN - original) * (double) coherence;
+    }
+
+    /** Second per-column gaussian: vertical (V) drift. Blended uniformly downward for blizzard. */
+    @Redirect(method = RENDER_WEATHER,
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/util/RandomSource;nextGaussian()D",
+                    ordinal = 1))
+    private double snow$blizzardVerticalDrift(RandomSource random) {
+        double original = random.nextGaussian();
+        float coherence = this.snow$flowCoherence;
+        if (coherence <= 0.0f) {
+            return original;
+        }
+        return original + (UNIFORM_VERTICAL_GAUSSIAN - original) * (double) coherence;
     }
 
     @Unique

@@ -36,27 +36,29 @@ public final class SnowWeatherNet {
         LOGGER.info("[snow] weather network channel registered (protocol {})", PROTOCOL_VERSION);
     }
 
-    public static void broadcast(ServerLevel level, SnowWeather.Kind kind) {
+    public static void broadcast(ServerLevel level, SnowWeather.Kind kind, int transitionTicks) {
         if (level == null || level.getServer() == null) {
             return;
         }
         // All players, not just overworld players: a player in the nether/end must still keep
         // the client-side weather visuals synced for when they return to the overworld.
         for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
-            send(player, kind);
+            send(player, kind, transitionTicks);
         }
     }
 
-    public static void send(ServerPlayer player, SnowWeather.Kind kind) {
+    public static void send(ServerPlayer player, SnowWeather.Kind kind, int transitionTicks) {
         if (player == null) {
             return;
         }
         try {
-            CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new WeatherStatePacket(kind));
-            LOGGER.debug("[snow] sent weather={} to {}", kind, player.getGameProfile().getName());
+            CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                    new WeatherStatePacket(kind, transitionTicks));
+            LOGGER.debug("[snow] sent weather={} transitionTicks={} to {}", kind, transitionTicks,
+                    player.getGameProfile().getName());
         } catch (Throwable failure) {
-            LOGGER.error("[snow] failed to send weather={} to {}", kind,
-                    player.getGameProfile().getName(), failure);
+            LOGGER.error("[snow] failed to send weather={} transitionTicks={} to {}", kind,
+                    transitionTicks, player.getGameProfile().getName(), failure);
         }
     }
 

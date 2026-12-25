@@ -22,7 +22,7 @@ public final class SnowWorldConfig {
     private static volatile SnowWorldConfig current = new SnowWorldConfig();
 
     /** Version of the config schema; older files are migrated to the new defaults. */
-    public static final int CURRENT_VERSION = 4;
+    public static final int CURRENT_VERSION = 5;
     public int configVersion = CURRENT_VERSION;
 
     /** Snow layers placed above each generated snow block (default 1 = a single thin layer). */
@@ -53,9 +53,17 @@ public final class SnowWorldConfig {
     public int heavySnowMaxTicks = 6000;
     public int blizzardMinTicks = 1500;
     public int blizzardMaxTicks = 3000;
-    /** Extra vanilla snowflake particles per player per pulse during heavy snow and blizzard. */
+    /** Extra vanilla snowflake particles per player per pulse during heavy snow. */
     public int stormSnowParticlesPerPulse = 12;
+    /** Extra vanilla snowflake particles per player per pulse during blizzard (denser than heavy). */
+    public int blizzardSnowParticlesPerPulse = 24;
     public int stormSnowParticleRadius = 24;
+    /**
+     * Smooth weather transition duration in ticks. When the cycle (or a command) switches from
+     * one weather type to another, speed, density/texture, flow direction and accumulation rate
+     * all ramp over this many ticks instead of changing instantly. 0 disables the transition.
+     */
+    public int weatherTransitionTicks = 200;
     /** Ice-white block tint channels (multiplied onto block colours, 0..1). */
     public double iceTintRed = 0.86;
     public double iceTintGreen = 0.93;
@@ -100,6 +108,11 @@ public final class SnowWorldConfig {
                         loaded.stormSnowParticlesPerPulse = 12;
                         loaded.stormSnowParticleRadius = 24;
                     }
+                    if (loaded.configVersion < 5) {
+                        // v4 -> v5: smooth transitions and a distinct denser blizzard particle rate.
+                        loaded.weatherTransitionTicks = 200;
+                        loaded.blizzardSnowParticlesPerPulse = 24;
+                    }
                     loaded.configVersion = CURRENT_VERSION;
                     migrated = true;
                     writeFile = true;
@@ -116,21 +129,26 @@ public final class SnowWorldConfig {
             }
             if (migrated) {
                 LOGGER.info("[snow] migrated old world config to version {} (weather-driven accumulation: "
-                        + "snow none, medium {} ticks, heavy {} ticks, blizzard {} ticks)", CURRENT_VERSION,
+                        + "snow none, medium {} ticks, heavy {} ticks, blizzard {} ticks; smooth transition {} ticks)",
+                        CURRENT_VERSION,
                         loaded.mediumSnowAccumulationIntervalTicks,
                         loaded.heavySnowAccumulationIntervalTicks,
-                        loaded.blizzardAccumulationIntervalTicks);
+                        loaded.blizzardAccumulationIntervalTicks,
+                        loaded.weatherTransitionTicks);
             }
             LOGGER.info("[snow] world config loaded: initialLayers={} maxSnowBlocks={} attemptsPerPass={} "
                             + "accumulationTicks(medium={} heavy={} blizzard={}) durations(snow={}-{} "
-                            + "medium={}-{} heavy={}-{} blizzard={}-{})",
+                            + "medium={}-{} heavy={}-{} blizzard={}-{}) transitionTicks={} "
+                            + "stormParticles(heavy={} blizzard={})",
                     loaded.initialSnowLayers, loaded.maxSnowBlocks, loaded.accumulationAttemptsPerInterval,
                     loaded.mediumSnowAccumulationIntervalTicks, loaded.heavySnowAccumulationIntervalTicks,
                     loaded.blizzardAccumulationIntervalTicks,
                     loaded.snowMinTicks, loaded.snowMaxTicks,
                     loaded.mediumSnowMinTicks, loaded.mediumSnowMaxTicks,
                     loaded.heavySnowMinTicks, loaded.heavySnowMaxTicks,
-                    loaded.blizzardMinTicks, loaded.blizzardMaxTicks);
+                    loaded.blizzardMinTicks, loaded.blizzardMaxTicks,
+                    loaded.weatherTransitionTicks,
+                    loaded.stormSnowParticlesPerPulse, loaded.blizzardSnowParticlesPerPulse);
         } catch (Throwable failure) {
             LOGGER.error("[snow] failed to load config/snow-world.json - keeping defaults", failure);
             current = new SnowWorldConfig();
@@ -156,8 +174,10 @@ public final class SnowWorldConfig {
         this.heavySnowMaxTicks = clamp(this.heavySnowMaxTicks, this.heavySnowMinTicks, 1_000_000);
         this.blizzardMinTicks = clamp(this.blizzardMinTicks, 100, 1_000_000);
         this.blizzardMaxTicks = clamp(this.blizzardMaxTicks, this.blizzardMinTicks, 1_000_000);
-        this.stormSnowParticlesPerPulse = clamp(this.stormSnowParticlesPerPulse, 0, 32);
+        this.stormSnowParticlesPerPulse = clamp(this.stormSnowParticlesPerPulse, 0, 64);
+        this.blizzardSnowParticlesPerPulse = clamp(this.blizzardSnowParticlesPerPulse, 0, 64);
         this.stormSnowParticleRadius = clamp(this.stormSnowParticleRadius, 1, 48);
+        this.weatherTransitionTicks = clamp(this.weatherTransitionTicks, 0, 12000);
         this.iceTintRed = clamp01(this.iceTintRed);
         this.iceTintGreen = clamp01(this.iceTintGreen);
         this.iceTintBlue = clamp01(this.iceTintBlue);

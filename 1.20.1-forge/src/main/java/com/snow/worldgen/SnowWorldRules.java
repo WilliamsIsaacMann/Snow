@@ -113,9 +113,10 @@ public final class SnowWorldRules {
             overworld.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
             SnowWorldConfig config = SnowWorldConfig.get();
             LOGGER.info("[snow] Snow world rules ACTIVE: always snowing (snow -> medium snow -> heavy snow -> "
-                            + "blizzard), static snow cover, weather-driven accumulation "
-                            + "(snow none, medium every {} ticks, heavy every {} ticks, blizzard every {} ticks), "
-                            + "mob spawning blocked from the root",
+                            + "blizzard, smooth transitions over {} ticks), static snow cover, weather-driven "
+                            + "accumulation (snow none, medium every {} ticks, heavy every {} ticks, blizzard every "
+                            + "{} ticks), mob spawning blocked from the root",
+                    config.weatherTransitionTicks,
                     config.mediumSnowAccumulationIntervalTicks,
                     config.heavySnowAccumulationIntervalTicks,
                     config.blizzardAccumulationIntervalTicks);
@@ -145,7 +146,7 @@ public final class SnowWorldRules {
                 return;
             }
             ServerLevel overworld = server.overworld();
-            SnowWeather.begin(overworld, "player joined: " + player.getGameProfile().getName());
+            SnowWeather.playerJoined(overworld, player);
             SnowAccumulator.dressImmediately(overworld, player);
             LOGGER.info("[snow] player {} joined a Snow world", player.getGameProfile().getName());
         } catch (Throwable failure) {
