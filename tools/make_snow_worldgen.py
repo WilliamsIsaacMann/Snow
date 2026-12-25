@@ -12,21 +12,26 @@ Everything lives under 1.20.1-forge/src/main/resources/data/:
   minecraft/tags/worldgen/world_preset/normal.json      (adds our preset to the world-type list)
 
 The terrain is a gentle 2D field surface (no 3D cave noise; default fluid is air, carvers are
-empty and aquifers/ore veins are off). The biome source is our own codec-backed
+empty and aquifers/ore veins are off). Below the surface the standard vanilla overworld ore
+placed features run at step 6 (UNDERGROUND_ORES) in every biome, and the vanilla deepslate
+surface rule replaces stone with deepslate below y=0 (random 0..8 transition), so deepslate
+ores generate below y=0. The biome source is our own codec-backed
 `com.snow.worldgen.SnowForestBiomeSource` (`snow:forest_patch`): it splits the humidity
 (vegetation) noise, nudged by the weirdness noise, into organic patches of snow fields, spruce
 forest and a dense old-growth spruce core. It is a custom BiomeSource rather than vanilla
 `multi_noise` with an explicit list because vanilla marks explicit multi-noise lists as
 experimental (the "Experimental Features" warning screen).
 
-NO PLANTS: the only features are trees. Grass, ferns and flowers were removed from every
-biome on user request ("there is still grass spawning, remove the grass or fern or whatever
-it is spawning") - the snow cover plus the white/pale textures is the whole look.
+NO PLANTS: the only SURFACE features are trees; underground the vanilla overworld ores and
+stone variants generate. Grass, ferns and flowers were removed from every biome on user
+request ("there is still grass spawning, remove the grass or fern or whatever it is spawning")
+- the snow cover plus the white/pale textures is the whole look.
 
 IMPORTANT: features shared between biomes must appear in the SAME relative order in every
 biome's feature list or vanilla FeatureSorter throws "Feature order cycle found" while
-generating the first chunk. Currently every biome lists only its own tree feature (no shared
-placed features at all), so no cycle is possible.
+generating the first chunk. Every biome has the exact same OVERWORLD_ORES list at step 6 (same
+order) and the same snow_cover at step 10; only the step-9 tree feature differs, so no cycle is
+possible.
 STATIC SNOW COVER IS WORLDGEN: the custom feature `snow:snow_cover` runs at step 10
 (TOP_LAYER_MODIFICATION, after trees) in every biome and fills the first 5 blocks above the
 terrain/grass surface with full SNOW_BLOCKs, plus one SNOW layer (layers=1) on top. This fill
@@ -165,6 +170,19 @@ BEDROCK_RULE = condition(
     block("minecraft:bedrock"),
 )
 
+# Deepslate layer, identical to vanilla overworld: everything below y=0 becomes deepslate with
+# a random deepslate/stone transition between y=0 and y=8. Evaluated after the surface rule,
+# so it replaces the stone below the grass/dirt surface layers down to the bedrock floor.
+DEEPSLATE_RULE = condition(
+    {
+        "type": "minecraft:vertical_gradient",
+        "random_name": "minecraft:deepslate",
+        "true_at_and_below": {"absolute": 0},
+        "false_at_and_above": {"absolute": 8},
+    },
+    block("minecraft:deepslate", {"axis": "y"}),
+)
+
 SURFACE_RULE = {
     "type": "minecraft:sequence",
     "sequence": [
@@ -181,6 +199,8 @@ SURFACE_RULE = {
                 ],
             },
         ),
+        # Below the surface layers: deepslate below y=0 (vanilla overworld rule).
+        DEEPSLATE_RULE,
     ],
 }
 
@@ -209,9 +229,45 @@ NOISE_SETTINGS = {
     "surface_rule": SURFACE_RULE,
 }
 
+# --------------------------------------------------------------------------- underground ores
+# Vanilla overworld ore placed features (the standard plains/taiga UNDERGROUND_ORES list plus
+# emerald ore). Their configured features already target both stone_ore_replaceables and
+# deepslate_ore_replaceables, so coal/iron/copper/gold/redstone/lapis/diamond/emerald ores
+# automatically use the deepslate variants below y=0. Dirt/gravel/granite/diorite/andesite/
+# tuff are the vanilla underground stone-variety features from the same step.
+OVERWORLD_ORES = [
+    "minecraft:ore_dirt",
+    "minecraft:ore_gravel",
+    "minecraft:ore_granite_upper",
+    "minecraft:ore_granite_lower",
+    "minecraft:ore_diorite_upper",
+    "minecraft:ore_diorite_lower",
+    "minecraft:ore_andesite_upper",
+    "minecraft:ore_andesite_lower",
+    "minecraft:ore_tuff",
+    "minecraft:ore_coal_upper",
+    "minecraft:ore_coal_lower",
+    "minecraft:ore_iron_upper",
+    "minecraft:ore_iron_middle",
+    "minecraft:ore_iron_small",
+    "minecraft:ore_gold",
+    "minecraft:ore_gold_lower",
+    "minecraft:ore_redstone",
+    "minecraft:ore_redstone_lower",
+    "minecraft:ore_diamond",
+    "minecraft:ore_diamond_large",
+    "minecraft:ore_diamond_buried",
+    "minecraft:ore_lapis",
+    "minecraft:ore_lapis_buried",
+    "minecraft:ore_copper",
+    "minecraft:ore_emerald",
+]
+
 # --------------------------------------------------------------------------- biomes
 def biome(features_step9: list[str]) -> dict:
     features: list[list[str]] = [[] for _ in range(11)]
+    # Step 6 = UNDERGROUND_ORES (vanilla overworld ores; deepslate ores generate below y=0).
+    features[6] = list(OVERWORLD_ORES)
     features[9] = features_step9
     # Step 10 = TOP_LAYER_MODIFICATION, runs after VEGETAL_DECORATION (trees): every exposed
     # ground surface gets a 5-block SNOW_BLOCK stack + one SNOW layer (trees are covered by

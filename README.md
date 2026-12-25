@@ -86,7 +86,16 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
 - **Noise settings** `snow:snowy_wilderness`: gentle big fields (2D noise + vertical gradient,
   surface around y 65-82), **no caves** (no 3D noise, no carvers, no cave features), **no open
   water** (`default_fluid: air`, `aquifers_enabled: false`), ore veins off, mob generation off.
-  Surface rule: bedrock floor, grass block top, 2-4 dirt below, stone default.
+  Surface rule: bedrock floor, grass block top, 2-4 dirt below, then stone; a **vanilla
+  deepslate layer** replaces stone with `deepslate` below y=0 with the random deepslate/stone
+  transition from y=0..8 (same `vertical_gradient` rule as vanilla overworld).
+- **Underground ores**: every Snow biome lists the standard vanilla overworld
+  `UNDERGROUND_ORES` placed features at feature step 6: dirt, gravel, granite, diorite,
+  andesite, tuff, coal (upper/lower), iron (upper/middle/small), gold, redstone, diamond
+  (normal/large/buried), lapis, copper, plus emerald ore. Their vanilla configured features
+  already target both `stone_ore_replaceables` and `deepslate_ore_replaceables`, so
+  deepslate coal/iron/copper/gold/redstone/lapis/diamond/emerald ores generate in the
+  deepslate layer automatically. All three biomes use the identical ore list and order.
 - **Biomes** (only these three; placed by our own `snow:forest_patch` BiomeSource
   `SnowForestBiomeSource`, which reads the humidity `vegetation` noise nudged by the `weirdness`
   noise so fields, forest and a dense old-growth spruce core form large organic patches).
