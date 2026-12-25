@@ -38,6 +38,12 @@ top-leaf rule because they are covered fully by snow blocks. Dynamic accumulatio
 by default (`accumulationEnabled=false` in config); SnowAccumulator mirrors the same ground
 burying rule for already-generated chunks.
 
+LARGE-SCALE FORESTS: the vegetation humidity noise xz_scale is 0.35 (was 0.9) so field/forest
+patches are ~2.5x larger; SnowForestBiomeSource uses fields < -0.20, forest -0.20..0.10 and a
+broad dense old-growth core above 0.10 (edge roughness 0.14) so the middle of every forest
+patch is a large area of tall extra-log trees and mega spruces. Tree attempt counts per chunk:
+forest 8-10 (avg 9), dense core 12-14 (avg 13).
+
 TREE HEIGHTS BY FOREST DENSITY: trees spawn on the grass block at vanilla height (no global
 +5 shift) with height varied by forest density + randomness:
   * snow_fields: vanilla height (extra 0).
@@ -137,7 +143,7 @@ NOISE_ROUTER = {
     "fluid_level_spread": 0.0,
     "lava": 0.0,
     "temperature": 0.0,
-    "vegetation": noise("minecraft:vegetation", 0.9),              # forest patch humidity
+    "vegetation": noise("minecraft:vegetation", 0.35),             # forest patch humidity (large-scale forests)
     "continents": noise("minecraft:continentalness", 0.25),
     "erosion": noise("minecraft:erosion", 0.25),
     "depth": 0.0,
@@ -263,9 +269,12 @@ def placed_trees(feature: str, distribution: list[tuple[int, int]]) -> dict:
     }
 
 
-SPRUCE_FOREST_TREES = placed_trees("snow:forest_trees", [(4, 3), (5, 4), (6, 3)])
+# Denser forests: forest ~8-10 attempts/chunk (avg 9, was ~5); dense old-growth core
+# ~12-14 attempts/chunk (avg 13, was ~9). Species/height variants all keep the sapling
+# survival check inside the selectors (see TREE_SAPLING_CHECK below).
+SPRUCE_FOREST_TREES = placed_trees("snow:forest_trees", [(8, 2), (9, 4), (10, 2)])
 DENSE_SPRUCE_FOREST_TREES = placed_trees(
-    "snow:dense_forest_trees", [(8, 2), (9, 3), (10, 2)]
+    "snow:dense_forest_trees", [(12, 2), (13, 4), (14, 2)]
 )
 
 # --------------------------------------------------------------------------- tree heights by forest density

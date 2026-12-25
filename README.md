@@ -89,10 +89,14 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   Surface rule: bedrock floor, grass block top, 2-4 dirt below, stone default.
 - **Biomes** (only these three; placed by our own `snow:forest_patch` BiomeSource
   `SnowForestBiomeSource`, which reads the humidity `vegetation` noise nudged by the `weirdness`
-  noise so fields, forest and a dense old-growth spruce core form organic patches with ragged
-  edges ~hundreds of blocks across). It is a custom BiomeSource rather than a `multi_noise`
-  explicit list because vanilla treats explicit multi-noise lists as experimental and shows
-  the "Experimental Features" screen on world creation.
+  noise so fields, forest and a dense old-growth spruce core form large organic patches).
+  **Large-scale forests**: the `vegetation` noise `xz_scale` is **0.35** (was 0.9), making every
+  field/forest patch roughly 2.5x larger in area; thresholds are fields < -0.20, forest
+  -0.20..0.10 and dense old-growth core >= 0.10 with edge roughness 0.14. The middle of every
+  forest patch is therefore a broad, contiguous old-growth area of tall extra-log spruces/pines
+  and large mega spruces, instead of a narrow strip. It is a custom BiomeSource rather than a
+  `multi_noise` explicit list because vanilla treats explicit multi-noise lists as experimental
+  and shows the "Experimental Features" screen on world creation.
   - `snow:snow_fields` - open snow fields with rare lone spruces (`spruce_field_trees`).
   - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
   - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
@@ -101,10 +105,15 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   randomness (extra logs inserted at the base; denser forest = taller average tree):
   - `snow:snow_fields` - original vanilla height (`snow:spruce_0`, extra 0 logs).
   - `snow:spruce_forest` - `snow:forest_trees`: random extra 0, 1 or 2 logs at the base
-    (average +1; 2/3 spruce, 1/3 pine).
+    (average +1; 2/3 spruce, 1/3 pine). Tree attempts per chunk: **8, 9 or 10** (weighted
+    average 9, up from ~5).
   - `snow:dense_spruce_forest` - `snow:dense_forest_trees`: random extra 1, 2 or 3 logs at the
     base (average +2; 4/9 spruce, 2/9 pine, 1/3 mega spruce). The tallest is +3 extra spruce
-    logs from the base.
+    logs from the base. Tree attempts per chunk: **12, 13 or 14** (weighted average 13, up from
+    ~9) for a denser old-growth core.
+  Every species/height variant in the selectors keeps the spruce-sapling `would_survive`
+  placement check, so all spruce, pine and mega spruce trees spawn correctly on the grass
+  surface (before the ground snow cover is placed).
   Each species/extra combination (`snow:spruce_0..3`, `snow:pine_0..3`,
   `snow:mega_spruce_0..3`) is a copy of the vanilla 1.20.1 tree config with `base_height`
   raised by the extra amount; the spruce foliage `trunk_height` is raised by the same amount
