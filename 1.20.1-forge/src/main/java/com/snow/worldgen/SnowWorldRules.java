@@ -2,6 +2,7 @@ package com.snow.worldgen;
 
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
+import com.snow.command.SnowWeatherCommand;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -11,6 +12,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.living.MobSpawnEvent;
@@ -109,9 +111,14 @@ public final class SnowWorldRules {
         if (snowy) {
             SnowWeather.begin(overworld, "server started");
             overworld.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
-            LOGGER.info("[snow] Snow world rules ACTIVE: always snowing (light/heavy), static snow cover, "
-                    + "dynamic accumulation {}, mob spawning blocked from the root",
-                    SnowWorldConfig.get().accumulationEnabled ? "ON" : "OFF (disabled)");
+            SnowWorldConfig config = SnowWorldConfig.get();
+            LOGGER.info("[snow] Snow world rules ACTIVE: always snowing (snow -> medium snow -> heavy snow -> "
+                            + "blizzard), static snow cover, weather-driven accumulation "
+                            + "(snow none, medium every {} ticks, heavy every {} ticks, blizzard every {} ticks), "
+                            + "mob spawning blocked from the root",
+                    config.mediumSnowAccumulationIntervalTicks,
+                    config.heavySnowAccumulationIntervalTicks,
+                    config.blizzardAccumulationIntervalTicks);
         } else {
             LOGGER.info("[snow] Snow world rules OFF for this world (not a Snow-generated world)");
         }
@@ -156,16 +163,22 @@ public final class SnowWorldRules {
         }
         try {
             SnowWeather.tick(level);
-            SnowWorldConfig config = SnowWorldConfig.get();
             tickCounter++;
             if (tickCounter % 20 == 0) {
                 SnowAccumulator.dressAroundPlayers(level);
             }
-            if (config.accumulationEnabled && tickCounter % config.accumulationIntervalTicks == 0) {
-                SnowAccumulator.accumulateAroundPlayers(level);
-            }
         } catch (Throwable failure) {
             LOGGER.error("[snow] Snow world tick failed", failure);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        try {
+            SnowWeatherCommand.register(event.getDispatcher());
+            LOGGER.info("[snow] registered /snowweather command");
+        } catch (Throwable failure) {
+            LOGGER.error("[snow] failed to register /snowweather command", failure);
         }
     }
 

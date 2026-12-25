@@ -1,5 +1,6 @@
 package com.snow;
 
+import com.snow.network.SnowWeatherNet;
 import com.snow.worldgen.SnowWorldGen;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -20,5 +21,6 @@ public final class SnowMod {
         SnowWorldGen.BIOME_SOURCES.register(FMLJavaModLoadingContext.get().getModEventBus());
         SnowWorldGen.FEATURES.register(FMLJavaModLoadingContext.get().getModEventBus());
         SnowWorldGen.TREE_DECORATORS.register(FMLJavaModLoadingContext.get().getModEventBus());
+        SnowWeatherNet.register();
     }
 }

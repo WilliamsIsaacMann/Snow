@@ -35,7 +35,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       everything there is already covered by the full snow blocks.</li>
  *   <li>Leftover plants above the snow layer are removed.</li>
  * </ul>
- * <p>Dynamic accumulation is disabled by default ({@code accumulationEnabled=false}).</p>
+ * <p>Dynamic accumulation is weather-driven (see {@link SnowWeather}): none during plain snow,
+ * every 60 ticks during medium snow, every 20 ticks during heavy snow and every 10 ticks during
+ * blizzard.</p>
  */
 public class SnowCoverFeature extends Feature<NoneFeatureConfiguration> {
     /** Height in full snow blocks placed on top of the terrain/grass block (user: 5 blocks). */
