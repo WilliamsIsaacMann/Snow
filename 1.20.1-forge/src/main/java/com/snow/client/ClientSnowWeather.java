@@ -16,15 +16,20 @@ import org.slf4j.Logger;
  * (speed, flake density/texture selection and flow coherence), so weather transforms naturally
  * instead of snapping to a new speed and texture.
  *
- * <p>Visual profiles: snow (speed 1.0, density 1, random flow), medium snow (speed 1.6, density
- * 1, random flow), heavy snow (speed 1.6, density 3 dense sheet, random flow) and blizzard
- * (speed 2.6, density 6 densest sheet, coherence 1 = all columns flow the same direction). When
- * the view is exactly plain snow, the renderer runs completely untouched vanilla code.</p>
+ * <p>Visual profiles: snow (speed 1.0, density 1, random flow), medium snow (speed 1.05, density
+ * 1, random flow), heavy snow (speed 1.1, density 3 dense sheet, random flow) and blizzard
+ * (speed 1.2, density 6 densest sheet, coherence 1 = all columns and the overhead canopy flow
+ * in the same direction). Normal worlds are never "managed" and run completely untouched
+ * vanilla code; a Snow world stays managed for every weather type (including plain snow) so
+ * the overhead sky canopy is drawn everywhere in the Snow world.</p>
  */
 @Mod.EventBusSubscriber(modid = Constants.MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ClientSnowWeather {
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** Vanilla snow sheet, reused by the overhead canopy when no dense texture is active. */
+    public static final ResourceLocation VANILLA_SNOW_TEXTURE =
+            new ResourceLocation("minecraft", "textures/environment/snow.png");
     /** Modified dense snow sheet (3x the flakes of vanilla snow.png) used by heavy snow. */
     public static final ResourceLocation DENSE_SNOW_TEXTURE =
             new ResourceLocation(Constants.MODID, "textures/environment/snow_dense.png");
@@ -84,9 +89,20 @@ public final class ClientSnowWeather {
     private static volatile long transitionStartNanos;
     private static volatile long transitionDurationNanos;
     private static volatile SnowWeather.Kind targetKind = SnowWeather.Kind.SNOW;
+    /**
+     * True after a Snow-world server weather sync arrived and until logout. Normal worlds never
+     * receive a sync, so they stay completely vanilla. Snow worlds remain managed even for plain
+     * snow so the overhead snow-sheet canopy still covers the sky while looking up.
+     */
+    private static volatile boolean managed;
 
     public static SnowWeather.Kind targetKind() {
         return targetKind;
+    }
+
+    /** True while client weather belongs to a Snow world (any of the four types). */
+    public static boolean isManaged() {
+        return managed;
     }
 
     /** Current interpolated visual parameters for this frame. */
@@ -125,13 +141,14 @@ public final class ClientSnowWeather {
         View current = viewAt(now);
         View destination = View.of(next);
         targetKind = next;
+        managed = true;
         if (transitionTicks <= 0) {
             from = destination;
             to = destination;
             transitionStartNanos = now;
             transitionDurationNanos = 0L;
             LOGGER.info("[snow] client weather synced immediately: {} ({}), speed={}x, density={}, "
-                            + "flowCoherence={}",
+                            + "flowCoherence={}, overheadCanopy=true",
                     next.displayName(), next.name(), destination.speed(), destination.density(),
                     destination.coherence());
         } else {
@@ -140,7 +157,8 @@ public final class ClientSnowWeather {
             transitionStartNanos = now;
             transitionDurationNanos = (long) transitionTicks * NANOS_PER_TICK;
             LOGGER.info("[snow] client weather transitioning -> {} ({}), ticks={}, from(speed={}x, "
-                            + "density={}, flowCoherence={}) to(speed={}x, density={}, flowCoherence={})",
+                            + "density={}, flowCoherence={}) to(speed={}x, density={}, flowCoherence={}), "
+                            + "overheadCanopy=true",
                     next.displayName(), next.name(), transitionTicks, current.speed(), current.density(),
                     current.coherence(), destination.speed(), destination.density(), destination.coherence());
         }
@@ -149,15 +167,17 @@ public final class ClientSnowWeather {
     public static void reset(String reason) {
         View before = viewAt(System.nanoTime());
         SnowWeather.Kind previousTarget = targetKind;
-        boolean wasChanged = !before.isVanilla() || previousTarget != SnowWeather.Kind.SNOW;
+        boolean wasManaged = managed;
+        boolean wasChanged = wasManaged || !before.isVanilla() || previousTarget != SnowWeather.Kind.SNOW;
         from = View.PLAIN;
         to = View.PLAIN;
         transitionStartNanos = 0L;
         transitionDurationNanos = 0L;
         targetKind = SnowWeather.Kind.SNOW;
+        managed = false;
         if (wasChanged) {
-            LOGGER.info("[snow] client weather reset to snow (previous target={}) reason={}",
-                    previousTarget.name(), reason);
+            LOGGER.info("[snow] client weather reset to snow (previous target={}, wasManaged={}) reason={}",
+                    previousTarget.name(), wasManaged, reason);
         }
     }
 

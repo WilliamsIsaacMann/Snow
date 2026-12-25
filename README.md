@@ -158,41 +158,58 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   settings are `snow:snowy_wilderness` is marked in `SnowWorldData`; on `ServerStartedEvent`
   the marker activates everything; on `PlayerLoggedInEvent` weather is forced and the spawn
   area is dressed.
-- **Snow weather** (`SnowWeather` + `ClientSnowWeather` + `LevelRendererWeatherMixin`):
-  always snowing - rain kept on (never thunder) and cycling through four weather types
-  (`SnowWeather.Kind`: `snow` -> `medium snow` -> `heavy snow` -> `blizzard` -> `snow`),
-  synced server-to-client by `SnowWeatherNet`/`WeatherStatePacket` (kind + transition ticks).
-  All four use the original vanilla snow particle render system
-  (`LevelRenderer.renderSnowAndRain`):
-  - **`snow`** - original vanilla weather render, original speed, **no snow accumulation**.
-  - **`medium snow`** - original vanilla snow texture, faster falling/animation clock
-    (`ticks + partialTicks` scaled by **1.6x**), light accumulation **every 60 ticks**.
-  - **`heavy snow`** - same **1.6x** speed as medium snow, but denser: the modified dense sheet
-    `assets/snow/textures/environment/snow_dense.png` (3x the flakes of vanilla `snow.png`) is
-    bound after vanilla's snow bind, plus extra vanilla `SNOWFLAKE` particles around players
-    (`stormSnowParticlesPerPulse`, default 12 per 2-tick pulse within radius 24); accumulation
-    **every 20 ticks**.
-  - **`blizzard`** - denser still: the 6x sheet
-    `assets/snow/textures/environment/snow_blizzard.png`, more extra snowflakes
-    (`blizzardSnowParticlesPerPulse`, default 24 per 2-tick pulse), a faster clock (**2.6x**)
-    and **flow coherence 1**: both per-column `RandomSource.nextGaussian()` drift calls in
-    vanilla `renderSnowAndRain` are blended towards fixed values so every snow column animates
-    in the same flow direction (downward with the same sideways drift) instead of each column
-    moving its own way; accumulation **every 10 ticks**.
+- **Snow weather** (`SnowWeather` + `ClientSnowWeather` + `LevelRendererWeatherMixin` +
+  `SnowCanopyRenderer`): always snowing - rain kept on (never thunder) and cycling through four
+  weather types (`SnowWeather.Kind`: `snow` -> `medium snow` -> `heavy snow` -> `blizzard` ->
+  `snow`), synced server-to-client by `SnowWeatherNet`/`WeatherStatePacket` (kind + transition
+  ticks). **No weather particles are used at all** - there is no server `sendParticles` call
+  and no particle-based snowfall; every type is rendered purely by snow sheets
+  (`LevelRenderer.renderSnowAndRain` + the overhead canopy). Speeds are intentionally gentle:
+  - **`snow`** - original vanilla snow sheets/texture at **1.0x**, **no snow accumulation**.
+  - **`medium snow`** - original vanilla snow texture, slightly faster clock (**1.05x**),
+    light accumulation **every 60 ticks**.
+  - **`heavy snow`** - **1.1x** speed, denser 3x sheet
+    `assets/snow/textures/environment/snow_dense.png` (3x the flakes of vanilla `snow.png`),
+    accumulation **every 20 ticks**.
+  - **`blizzard`** - **1.2x** speed (only 20% faster than plain snow), densest 6x sheet
+    `assets/snow/textures/environment/snow_blizzard.png`, accumulation **every 10 ticks**, and
+    **flow coherence 1**: both per-column `RandomSource.nextGaussian()` drift calls in vanilla
+    `renderSnowAndRain` are blended towards fixed values so every snow column animates in the
+    same flow direction (downward with the same sideways drift) instead of each column moving
+    its own way; the canopy swirl becomes coherent as well.
+  **Overhead sky cover (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain` only draws vertical
+  columns around the player, which end above/below the camera, so looking straight up showed
+  empty sky. In every Snow world (all four types, including plain snow) a client-only canopy
+  now fills that sky using the same snow-sheet renderer only: two camera-centered horizontal
+  caps above the eye (4.5 and 9.5 blocks) built as 32-segment polar grids. Each cap samples
+  the **same active snow sheet** as the current weather pass (vanilla, `snow_dense` or
+  `snow_blizzard`), scrolls its V coordinate radially outwards so flakes stream away from the
+  zenith, slowly rotates U (more strongly with flow coherence, so blizzard sweeps coherently),
+  samples the vanilla lightmap at the camera, is depth-tested against the world, and alpha-fades
+  to zero at the center and outer edge to hide polar distortion/hard edges. The near and far
+  layers run at different scales/speeds for parallax. The technique follows the
+  camera-centered layered scrolling-sheet approach used for real-time rain/snow volumes
+  (Niniane Wang, "Rendering Falling Rain and Snow", SIGGRAPH 2004 sketches; Natalya Tatarchuk,
+  "Artist-Directable Real-Time Rain Rendering in City Environments", Advances in Real-Time
+  Rendering in Games). Normal worlds and the menu world never receive Snow weather sync and
+  stay completely untouched vanilla; inside a Snow world the client stays "managed" for every
+  type so plain snow keeps its original columns/speed/no-accumulation but also gains the
+  overhead canopy.
   **Smooth transitions**: every weather change eases over `weatherTransitionTicks` (default
   **200 ticks = 10 s**) with smoothstep easing. The client interpolates speed, flake density
   and flow coherence from its current visual snapshot to the new weather, so snow transforms
   into a blizzard instead of snapping. Density is cross-faded with two render passes between
   pre-baked sheets (vanilla 1x -> dense 3x -> blizzard 6x, each a superset of the previous
-  pattern so common flakes stay aligned); at rest a single pass is used and plain snow returns
-  to the untouched vanilla path. The server interpolates the accumulation and extra-particle
-  rates with the same easing (accumulation credit accumulates passes at a fractional
-  passes-per-tick rate), so weather also ramps naturally in gameplay. Normal vanilla rain/snow
-  in other worlds and settled plain `snow` never accumulate. The speed change works by
-  temporarily scaling the renderer's `ticks` field / fractional `partialTicks` inside the
-  controlled vanilla pass(es) (restored afterwards). `/snowweather` shows the current type
-  (including remaining transition ticks); `/snowweather <snow|medium|heavy|blizzard|next>`
-  forces a type or advances the cycle immediately for testing.
+  pattern so common flakes stay aligned); the canopy draws once per pass with that pass's
+  texture and opacity, so columns and sky cross-fade together. At rest a single pass is used.
+  The server interpolates the accumulation rate with the same easing (accumulation credit
+  accumulates passes at a fractional passes-per-tick rate), so weather also ramps naturally in
+  gameplay. Normal vanilla rain/snow in other worlds and settled plain `snow` never
+  accumulate. The speed change works by temporarily scaling the renderer's `ticks` field /
+  fractional `partialTicks` inside the controlled vanilla pass(es) (restored afterwards).
+  `/snowweather` shows the current type (including remaining transition ticks);
+  `/snowweather <snow|medium|heavy|blizzard|next>` forces a type or advances the cycle
+  immediately for testing.
 - **Static snow cover** (`TopLeafSnowDecorator` + `SnowCoverFeature` at worldgen, plus
   `SnowAccumulator` dressing pass): the first 5 blocks above every grass block are filled
   unconditionally with snow blocks (burying any tree parts inside that band) plus one snow
@@ -234,17 +251,19 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   `snow_blizzard.png` (6x flakes, blizzard; a pixel superset of the heavy sheet so the
   cross-fade keeps common flakes aligned) under `assets/snow/textures/environment/` from
   vanilla `assets/minecraft/textures/environment/snow.png` by overlaying wrapped shifted
-  copies of its flakes. Snow and medium snow keep the original vanilla sheet untouched.
-- **Config** `config/snow-world.json` (v5, written with defaults on first run; older configs
+  copies of its flakes. Snow and medium snow use the original vanilla sheet untouched. The
+  overhead canopy reuses these exact sheets, so no separate sky texture is needed.
+- **Config** `config/snow-world.json` (v6, written with defaults on first run; older configs
   are migrated and rewritten automatically) starts with `initialSnowLayers: 1` and
   `accumulationAttemptsPerInterval: 1`; it tunes the weather phases and accumulation cadences:
   `mediumSnowAccumulationIntervalTicks` (default 60), `heavySnowAccumulationIntervalTicks`
   (default 20), `blizzardAccumulationIntervalTicks` (default 10), each phase's min/max
   duration (`snowMinTicks`/`MaxTicks` 6000-12000, medium 3000-6000, heavy 3000-6000, blizzard
   1500-3000), `weatherTransitionTicks` (default 200; 0 disables smooth transitions), max snow
-  blocks, `stormSnowParticlesPerPulse` (heavy, default 12), `blizzardSnowParticlesPerPulse`
-  (default 24), `stormSnowParticleRadius` (default 24), dress radius and the ice tint
-  channels. Plain snow never accumulates regardless of these values.
+  blocks, dress radius and the ice tint channels. The old v5 extra snowflake particle fields
+  (`stormSnowParticlesPerPulse`, `blizzardSnowParticlesPerPulse`, `stormSnowParticleRadius`)
+  are gone; v5 configs are migrated to v6 and those fields are dropped on rewrite. Plain snow
+  never accumulates regardless of these values.
 
 ## Logging (mandatory convention)
 

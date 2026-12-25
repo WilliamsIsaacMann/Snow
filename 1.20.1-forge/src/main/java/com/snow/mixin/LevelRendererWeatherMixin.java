@@ -3,6 +3,7 @@ package com.snow.mixin;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import com.snow.client.ClientSnowWeather;
+import com.snow.client.SnowCanopyRenderer;
 import com.snow.worldgen.SnowWeather;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -23,16 +24,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * ({@code LevelRenderer.renderSnowAndRain}):
  *
  * <ul>
- *   <li>{@link SnowWeather.Kind#SNOW}: untouched - if the interpolated view is plain snow the
- *       vanilla method runs normally with no cancellation, speed or texture changes.</li>
+ *   <li>{@link SnowWeather.Kind#SNOW}: original vanilla snow columns at 1.0x, plus the overhead
+ *       snow-sheet canopy when inside a Snow world.</li>
  *   <li>{@link SnowWeather.Kind#MEDIUM_SNOW}: vanilla snow texture with the animation clock
- *       scaled ({@code (ticks + partialTicks) * speedMultiplier}).</li>
- *   <li>{@link SnowWeather.Kind#HEAVY_SNOW}: 3x dense sheet ({@code snow_dense.png}) at the same
- *       speed as medium snow.</li>
- *   <li>{@link SnowWeather.Kind#BLIZZARD}: 6x densest sheet ({@code snow_blizzard.png}), faster
- *       clock and flow coherence 1: both per-column {@code nextGaussian()} drift calls are
- *       blended towards fixed values so every snow column animates in the same flow direction
- *       (downward with the same sideways drift).</li>
+ *       scaled ({@code (ticks + partialTicks) * speedMultiplier}), 1.05x.</li>
+ *   <li>{@link SnowWeather.Kind#HEAVY_SNOW}: 3x dense sheet ({@code snow_dense.png}) at 1.1x.</li>
+ *   <li>{@link SnowWeather.Kind#BLIZZARD}: 6x densest sheet ({@code snow_blizzard.png}) at 1.2x
+ *       and flow coherence 1: both per-column {@code nextGaussian()} drift calls are blended
+ *       towards fixed values so every snow column animates in the same flow direction
+ *       (downward with the same sideways drift); the canopy swirl also becomes coherent.</li>
  * </ul>
  *
  * <p>Transitions are continuous because {@link ClientSnowWeather} interpolates speed, flake
@@ -42,11 +42,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * settled. The two dense sheets are supersets of the vanilla pattern, so common flakes stay
  * aligned during cross-fades.</p>
  *
+ * <p>No weather particles are emitted by the server; the overhead sky is covered exclusively
+ * by snow sheets. After each snow-sheet pass, {@link SnowCanopyRenderer} draws a camera-centered
+ * layered snow cap from the same active sheet, pass opacity and virtual clock, so looking up
+ * shows continuous overhead snowfall instead of empty sky. Normal worlds never enter this
+ * path at all (they receive no Snow weather sync and keep untouched vanilla code); a Snow world
+ * stays managed for all four types, including plain snow which keeps its original speed,
+ * texture and no-accumulation rule while gaining the canopy.</p>
+ *
  * <p>Because extra render passes need to call the vanilla method with different textures and
  * opacities, this mixin cancels the original call and invokes the shadowed vanilla renderer
  * itself. A re-entrancy depth guard lets the nested call execute the untouched vanilla body
  * while the outer call controls the virtual tick clock, active texture, per-pass opacity and
- * flow coherence. Plain snow never enters this path at all.</p>
+ * flow coherence.</p>
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererWeatherMixin {
@@ -92,8 +100,8 @@ public abstract class LevelRendererWeatherMixin {
         ClientSnowWeather.View view;
         try {
             view = ClientSnowWeather.view();
-            if (view.isVanilla()) {
-                return; // plain snow: untouched vanilla path
+            if (view.isVanilla() && !ClientSnowWeather.isManaged()) {
+                return; // normal world / no Snow weather sync: untouched vanilla path
             }
         } catch (Throwable failure) {
             snow$logError("[snow] weather view hook failed - keeping vanilla snow", failure);
@@ -171,6 +179,17 @@ public abstract class LevelRendererWeatherMixin {
             this.renderSnowAndRain(lightTexture, partialTicks, camX, camY, camZ);
         } finally {
             this.snow$passDepth--;
+        }
+
+        // Overhead snow-sheet canopy: same active sheet, pass opacity, virtual clock and flow
+        // coherence as this pass, so transitions interpolate across columns and sky together.
+        try {
+            ResourceLocation sheet = texture != null ? texture : ClientSnowWeather.VANILLA_SNOW_TEXTURE;
+            double virtualTimeTicks = (double) this.ticks + (double) partialTicks;
+            SnowCanopyRenderer.render(lightTexture, sheet, alpha, virtualTimeTicks,
+                    this.snow$flowCoherence, camX, camY, camZ);
+        } catch (Throwable failure) {
+            snow$logError("[snow] canopy hook failed - columns remain", failure);
         }
     }
 
