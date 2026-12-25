@@ -148,14 +148,16 @@ public final class ClientSnowWeather {
 
     public static void reset(String reason) {
         View before = viewAt(System.nanoTime());
-        boolean wasChanged = !before.isVanilla() || targetKind != SnowWeather.Kind.SNOW;
+        SnowWeather.Kind previousTarget = targetKind;
+        boolean wasChanged = !before.isVanilla() || previousTarget != SnowWeather.Kind.SNOW;
         from = View.PLAIN;
         to = View.PLAIN;
         transitionStartNanos = 0L;
         transitionDurationNanos = 0L;
         targetKind = SnowWeather.Kind.SNOW;
         if (wasChanged) {
-            LOGGER.info("[snow] client weather reset to snow (target={}) reason={}", targetKind.name(), reason);
+            LOGGER.info("[snow] client weather reset to snow (previous target={}) reason={}",
+                    previousTarget.name(), reason);
         }
     }
 

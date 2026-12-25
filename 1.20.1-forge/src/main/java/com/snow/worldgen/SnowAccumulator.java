@@ -202,9 +202,9 @@ public final class SnowAccumulator {
      * Runs an accumulation pass: a small random number of single-column attempts chosen across
      * ALL rendered (loaded) chunks around the players. As soon as one checked block fails a
      * growth condition the pass stops immediately - no further block is tried. {@link SnowWeather}
-     * calls this at a smoothly interpolated rate: plain snow's rate is 0 (never accumulates),
-     * heavy snow and blizzard ramp smoothly between weather types and medium snow is the
-     * slowest accumulating type.
+     * calls this at a smoothly interpolated rate: settled plain snow's rate is 0 (never
+     * accumulates), heavy snow and blizzard ramp smoothly between weather types and medium
+     * snow is the slowest accumulating type.
      */
     public static void accumulateAroundPlayers(ServerLevel level) {
         SnowWorldConfig config = SnowWorldConfig.get();
