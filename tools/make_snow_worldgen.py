@@ -6,6 +6,7 @@ Everything lives under 1.20.1-forge/src/main/resources/data/:
   snow/worldgen/world_preset/snowy_wilderness.json      (dimensions: custom overworld + vanilla nether/end)
   snow/worldgen/biome/{snow_fields,spruce_forest,dense_spruce_forest}.json
   snow/worldgen/placed_feature/{spruce_forest_trees,dense_spruce_forest_trees,snow_cover}.json
+  snow/worldgen/configured_feature/snow_cover.json
   minecraft/tags/worldgen/world_preset/normal.json      (adds our preset to the world-type list)
 
 The terrain is a gentle 2D field surface (no 3D cave noise; default fluid is air, carvers are
@@ -248,6 +249,12 @@ SPRUCE_FOREST_TREES = placed_trees("minecraft:trees_taiga", [(4, 3), (5, 4), (6,
 DENSE_SPRUCE_FOREST_TREES = placed_trees("minecraft:trees_old_growth_spruce_taiga", [(8, 2), (9, 3), (10, 2)])
 
 # Runs once per chunk at step 10 (after trees), like vanilla freeze_top_layer.
+# A placed feature references a CONFIGURED_FEATURE registry id; the configured feature file
+# declares the actual registered Feature type (`snow:snow_cover` = SnowCoverFeature).
+SNOW_COVER_CONFIGURED = {
+    "type": "snow:snow_cover",
+    "config": {},
+}
 SNOW_COVER = {
     "feature": "snow:snow_cover",
     "placement": [
@@ -308,6 +315,7 @@ def main() -> None:
     write_json(DATA / "snow/worldgen/placed_feature/spruce_forest_trees.json", SPRUCE_FOREST_TREES)
     write_json(DATA / "snow/worldgen/placed_feature/dense_spruce_forest_trees.json", DENSE_SPRUCE_FOREST_TREES)
     write_json(DATA / "snow/worldgen/placed_feature/snow_cover.json", SNOW_COVER)
+    write_json(DATA / "snow/worldgen/configured_feature/snow_cover.json", SNOW_COVER_CONFIGURED)
     # add our preset to the normal world type selector without replacing vanilla presets
     write_json(
         DATA / "minecraft/tags/worldgen/world_preset/normal.json",
