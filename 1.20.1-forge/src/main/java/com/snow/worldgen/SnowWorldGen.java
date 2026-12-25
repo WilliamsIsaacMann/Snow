@@ -9,8 +9,10 @@ import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
+import net.minecraft.world.level.levelgen.feature.treedecorators.TreeDecoratorType;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
 import net.minecraftforge.registries.DeferredRegister;
+import net.minecraftforge.registries.RegistryObject;
 
 /**
  * Registry keys of the custom Snow world generation (see {@code data/snow/} and
@@ -44,6 +46,17 @@ public final class SnowWorldGen {
     static {
         FEATURES.register("snow_cover", () -> new SnowCoverFeature(NoneFeatureConfiguration.CODEC));
     }
+
+    /**
+     * Custom tree decorator {@code snow:top_leaf_snow} (registered on the mod bus by SnowMod).
+     * Attached to our tall spruce/pine/mega-spruce tree configs so only the topmost leaf layer
+     * of each tree gets the 5-block snow stack + snow layer.
+     */
+    public static final DeferredRegister<TreeDecoratorType<?>> TREE_DECORATORS =
+            DeferredRegister.create(Registries.TREE_DECORATOR_TYPE, NAMESPACE);
+    public static final RegistryObject<TreeDecoratorType<TopLeafSnowDecorator>> TOP_LEAF_SNOW_TYPE =
+            TREE_DECORATORS.register("top_leaf_snow",
+                    () -> new TreeDecoratorType<>(TopLeafSnowDecorator.CODEC));
 
     private SnowWorldGen() {
     }

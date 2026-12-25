@@ -93,19 +93,31 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   edges ~hundreds of blocks across). It is a custom BiomeSource rather than a `multi_noise`
   explicit list because vanilla treats explicit multi-noise lists as experimental and shows
   the "Experimental Features" screen on world creation.
-  - `snow:snow_fields` - open snow fields with rare lone spruces.
+  - `snow:snow_fields` - open snow fields with rare lone spruces (`tall_trees_snowy`).
   - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
   - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
     (`dense_spruce_forest_trees`).
+  **All spruce trees are 5 blocks taller**: every generated tree uses our own configured
+  features `snow:tall_spruce`, `snow:tall_pine` and `snow:tall_mega_spruce` (copies of the
+  vanilla 1.20.1 tree configs with the trunk placer `base_height` raised by 5; the spruce
+  foliage `trunk_height` is raised by 5 too so its crown height stays the same), selected by
+  `snow:tall_trees_taiga` / `snow:tall_trees_old_growth_spruce_taiga`. The whole crown of every
+  tree therefore shifts up exactly 5 blocks, with 5 extra spruce logs underneath above the
+  ground. Each tall tree also carries the custom tree
+  decorator `snow:top_leaf_snow` (`TopLeafSnowDecorator`), which runs inside the tree placement
+  and places the 5-block-tall snow stack + one snow layer **only on the tree's topmost leaf
+  layer** (leaves within 2 blocks of the highest leaf). Lower leaf layers and trunks stay bare.
   **Trees are the only decidous feature**: the grass/fern/flower features (`patch_grass_taiga_2`,
   `patch_large_fern`, `flower_default`) were removed from every biome so no plants spawn at
   all, and `SnowAccumulator` additionally removes any plant left in an already-generated chunk.
-  Every biome also lists the worldgen placed feature `snow:snow_cover` at step 10
-  (`TOP_LAYER_MODIFICATION`, after trees): the custom `SnowCoverFeature` walks each chunk
-  column top-down and on top of **every exposed solid block - ground, tree leaves, logs,
-  whatever -** places one full **snow block** followed by **one snow layer** (`layers=1`).
-  The snow block itself is therefore covered by a snow layer and the ground under a canopy
-  gets the same treatment because its block above is air.
+  Tree snow is placed by the custom tree decorator `snow:top_leaf_snow` (see above) on the
+  topmost leaf layer only - never on lower leaf layers. Every biome also lists the worldgen
+  placed feature `snow:snow_cover` at step 10 (`TOP_LAYER_MODIFICATION`, after trees): the
+  custom `SnowCoverFeature` walks each chunk column top-down and, on the exposed ground only
+  (tree blocks are skipped entirely), places a **5-block-tall stack of snow blocks**
+  (`SNOW_BLOCK_HEIGHT = 5`) followed by **one snow layer** (`layers=1`). The ground under a
+  canopy gets its own snow stack when it has air above it, or is replaced by a snow block when
+  a trunk/leaf sits directly on it.
   All three have empty `spawners`/`carvers`, `creature_spawn_probability: 0`, temperature
   -0.5 and white `grass_color`/`foliage_color` so grass and tinted plants render pure white.
   The sky is clear blue (`sky_color: 0x87CEEB`, `fog_color: 0xC9DDFF`) and
@@ -121,11 +133,14 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
 - **Snow weather** (`SnowWeather`): always snowing - rain kept on (never thunder) and cycled
   between LIGHT and HEAVY snowfall phases. HEAVY adds extra snowflake particles around players
   (and doubles accumulation attempts if accumulation is enabled).
-- **Static snow cover** (`SnowCoverFeature` at worldgen + `SnowAccumulator` dressing pass):
-  one snow block + one snow layer on top of every exposed block and leaf block, generated with
-  the terrain. For chunks that already existed, the dressing pass applies the same rule
-  top-down (removing plants, replacing ground under trunks/leaves with a snow block, and
-  upgrading the old thin snow layer on grass to a snow block + layer).
+- **Static snow cover** (`TopLeafSnowDecorator` + `SnowCoverFeature` at worldgen, plus
+  `SnowAccumulator` dressing pass): a 5-block-tall snow block stack + one snow layer on the
+  exposed ground and on only each tree's topmost leaf layer (placed inside tree generation by
+  the decorator). Lower leaf layers are never snowed. For chunks that already existed, the
+  dressing pass applies the ground rule top-down (removing plants, replacing ground under
+  trunks/leaves with a snow block, and upgrading the old thin snow layer on grass to the
+  5-block stack) and never adds snow to trees. Tree heights and the new cover only apply to
+  newly generated chunks - create a new Snow world (or explore new terrain) to see them.
 - **Dynamic accumulation is DISABLED by default** (`accumulationEnabled: false` in config).
   If re-enabled it is slow and random across all rendered chunks: once per
   `accumulationIntervalTicks` (default 20 ticks) a single random rendered chunk (server view
