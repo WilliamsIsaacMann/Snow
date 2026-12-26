@@ -17,11 +17,11 @@ import java.util.Locale;
  *   <li>{@link Kind#SNOW} - original vanilla snow rendering at original speed, <b>no</b> snow
  *       accumulation.</li>
  *   <li>{@link Kind#MEDIUM_SNOW} - original vanilla snow texture at a slightly faster
- *       falling/animation speed, light snow accumulation every 60 ticks.</li>
+ *       falling/animation speed, light snow accumulation every 20 ticks.</li>
  *   <li>{@link Kind#HEAVY_SNOW} - modified, denser snow render (3x dense weather sheet),
- *       accumulation every 20 ticks.</li>
+ *       accumulation every 10 ticks.</li>
  *   <li>{@link Kind#BLIZZARD} - denser still (6x weather sheet) with all snow columns and the
- *       overhead sky canopy flowing in the same direction, accumulation every 10 ticks.</li>
+ *       overhead sky canopy flowing in the same direction, accumulation every 5 ticks.</li>
  * </ul>
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by

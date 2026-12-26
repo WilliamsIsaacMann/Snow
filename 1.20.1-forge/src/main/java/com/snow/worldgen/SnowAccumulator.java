@@ -31,10 +31,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *       tree parts below the snow layer), and places the top snow layer if open.</li>
  *   <li><b>Over time (weather-driven):</b> {@link SnowWeather} drives the accumulation rate
  *       smoothly: plain snow's rate is 0 (and normal vanilla rain/snow in other worlds never
- *       accumulates), medium snow accumulates every 60 ticks by default, heavy snow every 20
- *       ticks and blizzard every 10 ticks, with the rate easing between weather types during
- *       each weather transition. Each pass tries the configured number of random single-column
- *       attempts across all rendered chunks as described in {@link SnowWorldConfig}.</li>
+ *       accumulates), medium snow runs a pass every 20 ticks by default, heavy snow every 10
+ *       ticks and blizzard every 5 ticks, with the rate easing between weather types during
+ *       each weather transition. Each pass makes 128 random single-column attempts within 32
+ *       blocks of the players (failed/capped columns are skipped, the rest proceed); every
+ *       existing snow layer from layer 1 upwards grows (no 3-layer floor), stacking to 8 layers
+ *       per block and up to 20 snow blocks.</li>
  * </ul>
  */
 public final class SnowAccumulator {
@@ -199,12 +201,13 @@ public final class SnowAccumulator {
     }
 
     /**
-     * Runs an accumulation pass: a small random number of single-column attempts chosen across
-     * ALL rendered (loaded) chunks around the players. As soon as one checked block fails a
-     * growth condition the pass stops immediately - no further block is tried. {@link SnowWeather}
-     * calls this at a smoothly interpolated rate: settled plain snow's rate is 0 (never
-     * accumulates), heavy snow and blizzard ramp smoothly between weather types and medium
-     * snow is the slowest accumulating type.
+     * Runs an accumulation pass: {@code accumulationAttemptsPerInterval} (default 128) random
+     * single-column attempts, each chosen within {@code accumulationRadiusBlocks} (default 32)
+     * of a random player so the growth is visible right around the player instead of being
+     * diluted across the whole render distance. A failed/capped/tree-blocked column is skipped
+     * and the next attempt continues, so one bad pick can never waste the whole pass.
+     * {@link SnowWeather} calls this at a smoothly interpolated rate: settled plain snow's rate
+     * is 0 (never accumulates); medium/heavy/blizzard ramp smoothly between weather types.
      */
     public static void accumulateAroundPlayers(ServerLevel level) {
         SnowWorldConfig config = SnowWorldConfig.get();
@@ -213,44 +216,43 @@ public final class SnowAccumulator {
             if (attempts <= 0) {
                 return;
             }
+            int radius = Math.max(1, config.accumulationRadiusBlocks);
             for (int i = 0; i < attempts; i++) {
-                if (!accumulateOnce(level, config)) {
-                    return; // failed the condition: stop, no need to check the next block
-                }
+                accumulateOnce(level, config, radius);
             }
         } catch (Throwable failure) {
             LOGGER.error("[snow] snow accumulation pass failed", failure);
         }
     }
 
-    /** One random column from one random rendered chunk; false when its condition failed. */
-    private static boolean accumulateOnce(ServerLevel level, SnowWorldConfig config) {
+    /** One random column within the configured radius of a random player. */
+    private static boolean accumulateOnce(ServerLevel level, SnowWorldConfig config, int radius) {
         List<ServerPlayer> players = level.players();
         if (players.isEmpty()) {
             return false;
         }
         ServerPlayer player = players.get(level.random.nextInt(players.size()));
-        // Rendered chunks = the square of loaded chunks sent around the player (server view
-        // distance, which is the client's rendered area).
-        int chunkRadius = Math.max(1, level.getServer().getPlayerList().getViewDistance());
-        int cx = player.chunkPosition().x + level.random.nextInt(chunkRadius * 2 + 1) - chunkRadius;
-        int cz = player.chunkPosition().z + level.random.nextInt(chunkRadius * 2 + 1) - chunkRadius;
+        int x = player.getBlockX() + level.random.nextInt(radius * 2 + 1) - radius;
+        int z = player.getBlockZ() + level.random.nextInt(radius * 2 + 1) - radius;
+        int cx = x >> 4;
+        int cz = z >> 4;
         LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
         if (chunk == null) {
-            return false; // not loaded/rendered - single failure, no retry
+            return false; // unloaded edge - skip this attempt
         }
-        ChunkPos chunkPos = chunk.getPos();
-        int x = chunkPos.getMinBlockX() + level.random.nextInt(16);
-        int z = chunkPos.getMinBlockZ() + level.random.nextInt(16);
         return growColumn(level, x, z, config);
     }
 
     private static boolean growColumn(ServerLevel level, int x, int z, SnowWorldConfig config) {
         int maxLayers = config.maxSnowBlocks * 8;
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x,
-                level.getMaxBuildHeight() - 1, z);
+        int minY = level.getMinBuildHeight();
+        // Start at the column's WORLD_SURFACE height (includes snow/tree parts) + 2 instead of
+        // scanning down from the build limit every attempt; still skips tree parts below.
+        int startY = Math.min(level.getMaxBuildHeight() - 1,
+                level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) + 2);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x, startY, z);
         // Skip tree parts too so snow columns on the ground below canopies keep accumulating.
-        while (pos.getY() > level.getMinBuildHeight()) {
+        while (pos.getY() > minY) {
             BlockState state = level.getBlockState(pos);
             if (state.isAir() || isTreePart(state)) {
                 pos.move(0, -1, 0);

@@ -22,6 +22,12 @@ import org.slf4j.Logger;
  * in the same direction). Normal worlds are never "managed" and run completely untouched
  * vanilla code; a Snow world stays managed for every weather type (including plain snow) so
  * the overhead sky canopy is drawn everywhere in the Snow world.</p>
+ *
+ * <p>The weather visual clock is integrated here incrementally: each render frame advances a
+ * double virtual tick accumulator by the real game-tick delta times the current interpolated
+ * speed. It must NOT be computed as {@code (realTicks + partial) * currentSpeed}, because a
+ * changing speed would multiply the whole world-age tick count and make transitions race
+ * wildly. A config transition now changes only the slope of the clock, never its phase.</p>
  */
 @Mod.EventBusSubscriber(modid = Constants.MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ClientSnowWeather {
@@ -96,6 +102,13 @@ public final class ClientSnowWeather {
      */
     private static volatile boolean managed;
 
+    // Incrementally integrated virtual weather clock. It is advanced from the render thread
+    // (ClientSnowWeather.advanceVirtualClock) using the real LevelRenderer tick counter and
+    // the currently interpolated speed; reset only on logout/discontinuity.
+    private static double virtualTicks;
+    private static double lastRenderRealTicks = Double.NaN;
+    private static boolean virtualClockLogged;
+
     public static SnowWeather.Kind targetKind() {
         return targetKind;
     }
@@ -108,6 +121,44 @@ public final class ClientSnowWeather {
     /** Current interpolated visual parameters for this frame. */
     public static View view() {
         return viewAt(System.nanoTime());
+    }
+
+    /**
+     * Advances and returns the client virtual weather clock in ticks. Called once per weather
+     * render frame with the real {@code LevelRenderer.ticks + partialTicks}. The increment is
+     * the real elapsed game-tick delta multiplied by the current interpolated speed, so speed
+     * transitions ramp the scroll speed smoothly without re-scaling the accumulated phase (the
+     * old {@code absoluteTicks * changingSpeed} formula made transitions run absurdly fast and
+     * jump backwards when slowing down). Large gaps are clamped; paused frames (delta 0) do
+     * not advance the clock.
+     */
+    public static double advanceVirtualClock(double realTicks, View view) {
+        double speed = view == null ? 1.0d : (double) view.speed();
+        if (Double.isNaN(lastRenderRealTicks)) {
+            virtualTicks = realTicks;
+            lastRenderRealTicks = realTicks;
+            if (!virtualClockLogged) {
+                virtualClockLogged = true;
+                LOGGER.info("[snow] client virtual weather clock seeded at realTicks={} (incremental speed integration)",
+                        realTicks);
+            }
+            return virtualTicks;
+        }
+        double delta = realTicks - lastRenderRealTicks;
+        if (delta < 0.0d) {
+            // LevelRenderer ticks restarted/new world: reseed instead of jumping backwards.
+            virtualTicks = realTicks;
+            lastRenderRealTicks = realTicks;
+            return virtualTicks;
+        }
+        if (delta > 0.0d) {
+            // Clamp absurd gaps (loading hitch / debug time jumps) to at most one second of
+            // ticks so a hitch cannot fling the snow sheet across the phase.
+            double clampedDelta = Math.min(delta, 20.0d);
+            virtualTicks += clampedDelta * speed;
+            lastRenderRealTicks = realTicks;
+        }
+        return virtualTicks;
     }
 
     private static View viewAt(long nowNanos) {
@@ -141,6 +192,11 @@ public final class ClientSnowWeather {
         View current = viewAt(now);
         View destination = View.of(next);
         targetKind = next;
+        if (!managed) {
+            // First sync after joining a Snow world: let the next render frame seed the virtual
+            // clock from the current real ticks. Later weather changes keep the phase running.
+            lastRenderRealTicks = Double.NaN;
+        }
         managed = true;
         if (transitionTicks <= 0) {
             from = destination;
@@ -175,6 +231,9 @@ public final class ClientSnowWeather {
         transitionDurationNanos = 0L;
         targetKind = SnowWeather.Kind.SNOW;
         managed = false;
+        virtualTicks = 0.0d;
+        lastRenderRealTicks = Double.NaN;
+        virtualClockLogged = false;
         if (wasChanged) {
             LOGGER.info("[snow] client weather reset to snow (previous target={}, wasManaged={}) reason={}",
                     previousTarget.name(), wasManaged, reason);

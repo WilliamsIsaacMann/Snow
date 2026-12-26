@@ -26,29 +26,34 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <ul>
  *   <li>{@link SnowWeather.Kind#SNOW}: original vanilla snow columns at 1.0x, plus the overhead
  *       snow-sheet canopy when inside a Snow world.</li>
- *   <li>{@link SnowWeather.Kind#MEDIUM_SNOW}: vanilla snow texture with the animation clock
- *       scaled ({@code (ticks + partialTicks) * speedMultiplier}), 1.05x.</li>
+ *   <li>{@link SnowWeather.Kind#MEDIUM_SNOW}: vanilla snow texture with the integrated virtual
+ *       clock advancing at the interpolated speed, 1.05x.</li>
  *   <li>{@link SnowWeather.Kind#HEAVY_SNOW}: 3x dense sheet ({@code snow_dense.png}) at 1.1x.</li>
  *   <li>{@link SnowWeather.Kind#BLIZZARD}: 6x densest sheet ({@code snow_blizzard.png}) at 1.2x
  *       and flow coherence 1: both per-column {@code nextGaussian()} drift calls are blended
  *       towards fixed values so every snow column animates in the same flow direction
- *       (downward with the same sideways drift); the canopy swirl also becomes coherent.</li>
+ *       (downward with the same sideways drift); the planar canopy wind directions also
+ *       converge to a single wind angle.</li>
  * </ul>
  *
  * <p>Transitions are continuous because {@link ClientSnowWeather} interpolates speed, flake
- * density and flow coherence over the packet's transition duration. Density is rendered by
- * cross-fading pre-baked sheets at partial opacity: vanilla -> dense (1..3x) and dense ->
- * blizzard (3..6x), using two passes only while actually between tiers and one pass when
- * settled. The two dense sheets are supersets of the vanilla pattern, so common flakes stay
- * aligned during cross-fades.</p>
+ * density and flow coherence over the packet's transition duration, and integrates virtual
+ * ticks incrementally ({@code +realTickDelta * currentSpeed}) so changing speed only changes
+ * the clock's slope, never rescaling absolute tick phase. Density is rendered by cross-fading
+ * pre-baked sheets at partial opacity: vanilla -> dense (1..3x) and dense -> blizzard (3..6x),
+ * using two passes only while actually between tiers and one pass when settled. The two dense
+ * sheets are supersets of the vanilla pattern, so common flakes stay aligned during
+ * cross-fades.</p>
  *
  * <p>No weather particles are emitted by the server; the overhead sky is covered exclusively
- * by snow sheets. After each snow-sheet pass, {@link SnowCanopyRenderer} draws a camera-centered
- * layered snow cap from the same active sheet, pass opacity and virtual clock, so looking up
- * shows continuous overhead snowfall instead of empty sky. Normal worlds never enter this
- * path at all (they receive no Snow weather sync and keep untouched vanilla code); a Snow world
- * stays managed for all four types, including plain snow which keeps its original speed,
- * texture and no-accumulation rule while gaining the canopy.</p>
+ * by snow sheets. After each snow-sheet pass, {@link SnowCanopyRenderer} draws three
+ * world-aligned planar horizontal snow sheets (near 0.9, middle 3.2, far 10 blocks above the
+ * eye, UVs mapped to world X/Z, extending to the horizon, skipped when the player cannot see
+ * the sky) from the same active sheet, pass opacity and virtual clock, so looking up shows the
+ * real snow texture directly overhead in the player's own block with no circular disc or hole.
+ * Normal worlds never enter this path at all (they receive no Snow weather sync and keep
+ * untouched vanilla code); a Snow world stays managed for all four types, including plain snow
+ * which keeps its original speed, texture and no-accumulation rule while gaining the canopy.</p>
  *
  * <p>Because extra render passes need to call the vanilla method with different textures and
  * opacities, this mixin cancels the original call and invokes the shadowed vanilla renderer
@@ -116,8 +121,11 @@ public abstract class LevelRendererWeatherMixin {
         int savedTicks = this.ticks;
         try {
             this.snow$flowCoherence = view.coherence();
-            double virtualTicks = ((double) this.ticks + (double) partialTicks)
-                    * (double) view.speed();
+            // Virtual clock: integrate the real tick delta * current interpolated speed. Never
+            // multiply the absolute tick count by a changing speed - that made transitions race
+            // and jump phase; only the clock's slope changes during a weather transition now.
+            double realTicks = (double) this.ticks + (double) partialTicks;
+            double virtualTicks = ClientSnowWeather.advanceVirtualClock(realTicks, view);
             long whole = (long) Math.floor(virtualTicks);
             float fractional = (float) (virtualTicks - (double) whole);
             this.ticks = (int) whole;
