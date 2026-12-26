@@ -18,16 +18,19 @@ import org.slf4j.Logger;
  *
  * <p>Visual profiles: snow (speed 1.0, density 1, random flow), medium snow (speed 1.05, density
  * 1, random flow), heavy snow (speed 1.1, density 3 dense sheet, random flow) and blizzard
- * (speed 1.2, density 6 densest sheet, coherence 1 = all columns and the overhead canopy flow
- * in the same direction). Normal worlds are never "managed" and run completely untouched
+ * (speed 1.2, density 6 densest sheet, coherence 1 = all ground snow columns flow in the same
+ * direction; overhead canopy layers keep independent random drift). Normal worlds are never
+ * "managed" and run completely untouched
  * vanilla code; a Snow world stays managed for every weather type (including plain snow) so
  * the overhead sky canopy is drawn everywhere in the Snow world.</p>
  *
- * <p>The weather visual clock is integrated here incrementally: each render frame advances a
- * double virtual tick accumulator by the real game-tick delta times the current interpolated
- * speed. It must NOT be computed as {@code (realTicks + partial) * currentSpeed}, because a
- * changing speed would multiply the whole world-age tick count and make transitions race
- * wildly. A config transition now changes only the slope of the clock, never its phase.</p>
+ * <p>Transitions ramp linearly over their tick duration like vanilla rain/snow strength
+ * (constant change per tick, no eased acceleration in the middle). The weather visual clock is
+ * integrated here incrementally: each render frame advances a double virtual tick accumulator
+ * by the real game-tick delta times the current interpolated speed. It must NOT be computed
+ * as {@code (realTicks + partial) * currentSpeed}, because a changing speed would multiply
+ * the whole world-age tick count and make transitions race wildly. A config transition now
+ * changes only the slope of the clock, never its phase.</p>
  */
 @Mod.EventBusSubscriber(modid = Constants.MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ClientSnowWeather {
@@ -42,6 +45,12 @@ public final class ClientSnowWeather {
     /** Densest snow sheet (6x the flakes, superset of the dense sheet) used by blizzard. */
     public static final ResourceLocation BLIZZARD_SNOW_TEXTURE =
             new ResourceLocation(Constants.MODID, "textures/environment/snow_blizzard.png");
+    /** Flakes added by heavy snow beyond vanilla (faded in over the opaque vanilla base). */
+    public static final ResourceLocation DENSE_EXTRA_SNOW_TEXTURE =
+            new ResourceLocation(Constants.MODID, "textures/environment/snow_dense_extra.png");
+    /** Flakes added by blizzard beyond heavy (faded in over the opaque dense base). */
+    public static final ResourceLocation BLIZZARD_EXTRA_SNOW_TEXTURE =
+            new ResourceLocation(Constants.MODID, "textures/environment/snow_blizzard_extra.png");
 
     private static final long NANOS_PER_TICK = 50_000_000L;
 
@@ -175,9 +184,10 @@ public final class ClientSnowWeather {
         if (elapsed >= duration) {
             return end;
         }
+        // Linear, constant-rate ramp like vanilla's rainLevel/rainLevelTarget step; no
+        // smoothstep acceleration peak in the middle of a weather change.
         double p = (double) elapsed / (double) duration;
-        double eased = p * p * (3.0 - 2.0 * p);
-        return View.lerp(start, end, eased);
+        return View.lerp(start, end, p);
     }
 
     /**

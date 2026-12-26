@@ -26,10 +26,11 @@ import java.util.Locale;
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by
  * the snow-sheet renderer (vanilla columns plus a client-side overhead snow canopy that fills
- * the sky when looking up). Every change between weather types is a smooth transition over
- * {@code weatherTransitionTicks} (default 200 ticks = 10 seconds): the client interpolates
- * speed, density/texture and flow coherence, and the server interpolates the accumulation rate,
- * so weather transforms naturally instead of snapping to the new speed and texture.</p>
+ * the sky when looking up). Every change between weather types ramps linearly over
+ * {@code weatherTransitionTicks} (default 200 ticks = 10 seconds, constant rate per tick like
+ * vanilla rain/snow strength): the client interpolates speed, density (opaque base + extra-flake
+ * overlay fade) and flow coherence, and the server interpolates the accumulation rate, so weather
+ * transforms naturally without snapping or a mid-transition speed spike.</p>
  *
  * <p>Only rain (never thunder/lightning) is used so the cold biome renders it as snow. The snowy
  * state is re-asserted periodically if anything else clears it. Weather state and transition
@@ -315,8 +316,9 @@ public final class SnowWeather {
         if (progress >= 1.0) {
             return 1.0;
         }
-        // Smoothstep: slow start, fast middle, slow settle.
-        return progress * progress * (3.0 - 2.0 * progress);
+        // Linear constant-rate ramp like vanilla rain/snow strength: no fast middle phase
+        // (the old smoothstep peaked at 1.5x the average rate halfway through a transition).
+        return progress;
     }
 
     private static long duration(SnowWorldConfig config, Kind kind, RandomSource random) {

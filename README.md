@@ -177,7 +177,8 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
     **flow coherence 1**: both per-column `RandomSource.nextGaussian()` drift calls in vanilla
     `renderSnowAndRain` are blended towards fixed values so every snow column animates in the
     same flow direction (downward with the same sideways drift) instead of each column moving
-    its own way; the layered snow-volume wind directions converge to one wind direction as well.
+    its own way. The overhead layered snow volume deliberately keeps its own independent
+    per-layer drift directions even in blizzard, so it never slides as one same-direction sheet.
   **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
   only draws vertical columns around the player, which end above/below the camera, so looking
   straight up showed empty sky. In every Snow world (all four types, including plain snow) a
@@ -193,14 +194,17 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   circle/disc edge overhead. UVs map directly to world block X/Z (`U = worldX`,
   `V = worldZ * 0.25`, vanilla `64x256` 4:1 aspect) so every block layer shows the real
   square 3x3-pixel flake sheet on the world grid, with no polar warp/center hole. Per-layer
-  hashed phase offsets, speeds (0.8-1.2x of 0.0065 blocks/tick) and small wind-angle fan
-  (plus/minus 0.35 rad) keep layers from forming vertical repeated columns; at blizzard flow
-  coherence 1 all layers converge on one wind direction. Layer opacity is 0.10-0.135 (near
-  layers slightly stronger), and the volume uses the **same active snow sheet** as the
-  current weather pass (vanilla, `snow_dense`, `snow_blizzard`), the same integrated virtual
-  clock and pass opacity, the vanilla lightmap at the camera, depth testing without depth
-  writes, and is skipped when `canSeeSky(eye)` is false so it never snows through a roof or
-  cave ceiling. World-block layer heights use the block index + 0.5 so the layers stay aligned
+  hashed phase offsets, speeds (0.6-1.4x of 0.0065 blocks/tick) and a **full-circle random
+  drift direction per layer** reproduce vanilla's per-column random snowfall drift variation
+  rather than one shared wind direction, so the overhead volume never reads as a single sheet
+  sliding the same way (even in blizzard); layers never form vertical repeated columns.
+  Every layer is **opaque pure-white flakes (layer opacity 1.0)** using the exact binary
+  white/transparent flake texture of vanilla `snow.png`, not a faint transparent haze - only
+  the outermost horizon mesh ring alpha-fades to hide the circle edge. The volume uses the
+  **same active snow sheet** as the current weather pass (vanilla, dense, blizzard sheets or
+  their extra-flake overlays during a transition), the same integrated virtual clock and pass
+  opacity, the vanilla lightmap at the camera, depth testing without depth writes, and is
+  skipped when `canSeeSky(eye)` is false so it never snows through a roof or cave ceiling. World-block layer heights use the block index + 0.5 so the layers stay aligned
   to real blocks as the player moves vertically, while the world-grid UVs keep texture flakes
   anchored to the terrain grid horizontally. The layered-sheet approach follows the
   camera-centered scrolling-sheet volume technique (Niniane Wang, "Rendering Falling Rain
@@ -210,21 +214,27 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   receive Snow weather sync and stay completely untouched vanilla; inside a Snow world the
   client stays "managed" for every type so plain snow keeps its original columns/speed/no
   accumulation but also gains the layered snow volume.
-  **Smooth transitions**: every weather change eases over `weatherTransitionTicks` (default
-  **200 ticks = 10 s**) with smoothstep easing. The client interpolates speed, flake density
+  **Smooth transitions**: every weather change ramps **linearly** over `weatherTransitionTicks`
+  (default **200 ticks = 10 s**), constant change per tick like vanilla's rain/snow strength
+  step - no smoothstep acceleration peak in the middle (the old curve changed 1.5x faster
+  halfway through, which read as a speed burst). The client interpolates speed, flake density
   and flow coherence from its current visual snapshot to the new weather, so snow transforms
   into a blizzard instead of snapping. The visual clock is an **integrated accumulator**:
   each rendered frame advances `virtualTicks += realTickDelta * currentInterpolatedSpeed`
   (clamped against hitches, frozen while paused), so changing speed only changes the clock's
   slope and never rescales the whole world's tick phase - the old `(ticks + partial) *
   currentSpeed` formula multiplied the absolute tick count by a changing speed and made
-  transitions race absurdly fast/jump phase. Density is cross-faded with two render passes
-  between pre-baked sheets (vanilla 1x -> dense 3x -> blizzard 6x, each a superset of the
-  previous pattern so common flakes stay aligned); the canopy draws once per pass with that
-  pass's texture and opacity, so columns and sky cross-fade together. At rest a single pass is
-  used. The server interpolates the accumulation rate with the same easing (accumulation
-  credit accumulates passes at a fractional passes-per-tick rate), so weather also ramps
-  naturally in gameplay. Normal vanilla rain/snow in other worlds and settled plain `snow`
+  transitions race absurdly fast/jump phase. Density transitions keep the current base sheet
+  **opaque at full alpha** and fade in only the *newly added* flakes as an overlay above it:
+  `snow_dense_extra.png` (the 2 shifted copies heavy adds beyond vanilla) over vanilla for
+  1x -> 3x, and `snow_blizzard_extra.png` (the 3 shifted copies blizzard adds beyond heavy)
+  over the dense sheet for 3x -> 6x. Existing flakes never dim, duplicate or become
+  translucent during a transition; each tier boundary is seamless (base + extra at full alpha
+  is exactly the next base sheet) and settled weather renders a single opaque sheet. The
+  canopy draws once per pass with that pass's texture and opacity, so columns and sky gain
+  the new flakes together. The server interpolates the accumulation rate with the same linear
+  ramp (accumulation credit accumulates attempts at a fractional attempts-per-tick rate), so
+  weather also ramps naturally in gameplay. Normal vanilla rain/snow in other worlds and settled plain `snow`
   never accumulate. The speed change works by temporarily scaling the renderer's `ticks`
   field / fractional `partialTicks` inside the controlled vanilla pass(es) (restored
   afterwards). `/snowweather` shows the current type (including remaining transition ticks);
@@ -277,10 +287,12 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
 - **Dense weather textures** (`tools/make_weather_textures.py --client-jar
   /tmp/mc1201/client.jar`): builds `snow_dense.png` (3x flakes, heavy snow) and
   `snow_blizzard.png` (6x flakes, blizzard; a pixel superset of the heavy sheet so the
-  cross-fade keeps common flakes aligned) under `assets/snow/textures/environment/` from
-  vanilla `assets/minecraft/textures/environment/snow.png` by overlaying wrapped shifted
-  copies of its flakes. Snow and medium snow use the original vanilla sheet untouched. The
-  layered snow volume reuses these exact sheets, so no separate sky texture is needed.
+  transitions keep common flakes aligned) plus the overlay-only `snow_dense_extra.png` (heavy's
+  2 added shifts) and `snow_blizzard_extra.png` (blizzard's 3 added shifts) under
+  `assets/snow/textures/environment/` from vanilla `assets/minecraft/textures/environment/snow.png`
+  by overlaying wrapped shifted copies of its flakes. Snow and medium snow use the original
+  vanilla sheet untouched. The layered snow volume reuses these exact sheets, so no separate
+  sky texture is needed.
 - **Config** `config/snow-world.json` (v8, written with defaults on first run; older configs
   are migrated and rewritten automatically) starts with `initialSnowLayers: 1`,
   `minLayersToGrow: 1`, `accumulationAttemptsPerInterval: 1024`; it tunes the weather phases

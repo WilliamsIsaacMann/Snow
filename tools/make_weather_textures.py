@@ -10,6 +10,10 @@ clearly denser while still using the original Minecraft snow particle render sys
 * heavy snow  -> ``snow_dense.png``: original + 2 wrapped shifts (3x flake density)
 * blizzard    -> ``snow_blizzard.png``: original + 5 wrapped shifts (6x flake density, a
   superset of the heavy texture so the heavy -> blizzard transition can cross-fade cleanly)
+* transition overlay sheets: ``snow_dense_extra.png`` (only heavy's 2 added shifts) and
+  ``snow_blizzard_extra.png`` (only blizzard's 3 added shifts beyond heavy). Transitions draw
+  the opaque base sheet plus the extra sheet fading in over it, so existing flakes never dim
+  or turn translucent while only the newly added flakes fade in.
 
 The generated PNGs are committed, so CI does not need the client jar.
 Usage: python3 Snow/tools/make_weather_textures.py --client-jar /path/to/client-1.20.1.jar
@@ -33,6 +37,9 @@ HEAVY_SHIFTS = ((0, 0), (21, 97), (43, 181))
 # heavy's shifts as the first entries makes the heavy texture a pixel subset of the blizzard
 # texture, so cross-fading the two sheets during transitions has no shifting common flakes.
 BLIZZARD_SHIFTS = HEAVY_SHIFTS + ((11, 42), (31, 138), (53, 215))
+# Overlay-only sheets for transitions: just the flakes added beyond the previous density.
+DENSE_EXTRA_SHIFTS = HEAVY_SHIFTS[1:]
+BLIZZARD_EXTRA_SHIFTS = BLIZZARD_SHIFTS[len(HEAVY_SHIFTS):]
 
 
 def compose(base, shifts):
@@ -75,6 +82,8 @@ def main() -> None:
     for filename, shifts in (
         ("snow_dense.png", HEAVY_SHIFTS),
         ("snow_blizzard.png", BLIZZARD_SHIFTS),
+        ("snow_dense_extra.png", DENSE_EXTRA_SHIFTS),
+        ("snow_blizzard_extra.png", BLIZZARD_EXTRA_SHIFTS),
     ):
         image, opaque = compose(base, shifts)
         out_path = OUT_DIR / filename

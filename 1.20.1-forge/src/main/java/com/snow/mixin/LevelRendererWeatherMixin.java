@@ -32,18 +32,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *   <li>{@link SnowWeather.Kind#BLIZZARD}: 6x densest sheet ({@code snow_blizzard.png}) at 1.2x
  *       and flow coherence 1: both per-column {@code nextGaussian()} drift calls are blended
  *       towards fixed values so every snow column animates in the same flow direction
- *       (downward with the same sideways drift); the planar canopy wind directions also
- *       converge to a single wind angle.</li>
+ *       (downward with the same sideways drift). The overhead planar canopy keeps independent
+ *       per-layer full-circle random drift directions even in blizzard.</li>
  * </ul>
  *
  * <p>Transitions are continuous because {@link ClientSnowWeather} interpolates speed, flake
- * density and flow coherence over the packet's transition duration, and integrates virtual
- * ticks incrementally ({@code +realTickDelta * currentSpeed}) so changing speed only changes
- * the clock's slope, never rescaling absolute tick phase. Density is rendered by cross-fading
- * pre-baked sheets at partial opacity: vanilla -> dense (1..3x) and dense -> blizzard (3..6x),
- * using two passes only while actually between tiers and one pass when settled. The two dense
- * sheets are supersets of the vanilla pattern, so common flakes stay aligned during
- * cross-fades.</p>
+ * density and flow coherence linearly over the packet's transition duration, and integrates
+ * virtual ticks incrementally ({@code +realTickDelta * currentSpeed}) so changing speed only
+ * changes the clock's slope, never rescaling absolute tick phase. Density transitions render
+ * the current sheet as a full-alpha opaque base and fade in only the extra-flake overlay of
+ * the next tier above it (vanilla -> heavy extra 2 shifts, heavy -> blizzard extra 3 shifts).
+ * Existing flakes stay fully opaque and aligned throughout, while newly added flakes fade in
+ * like a vanilla weather-strength transition; settled states use a single opaque sheet.</p>
  *
  * <p>No weather particles are emitted by the server; all snow is drawn with snow sheets. After
  * each snow-sheet pass, {@link SnowCanopyRenderer} draws a layered world-block snow volume:
@@ -52,10 +52,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * eye level included; only layers within 0.6 blocks of the eye are omitted), spanning the whole
  * rendered area radius derived from render distance and alpha-fading only in the outermost 20%
  * near the horizon. UVs map directly to world X/Z blocks so every layer carries the real square
- * vanilla snow-sheet texture with planar world-grid mapping; per-layer hashed phase/wind/speed
- * fans the layers in calm weather and converges them to one wind direction at blizzard
- * coherence 1. The same active sheet, pass opacity, virtual clock and lightmap apply, and the
- * whole volume is skipped when the player cannot see the sky so it never snows through roofs.
+ * vanilla snow-sheet texture with planar world-grid mapping; per-layer hashed phase, speed
+ * and full-circle random drift direction mimic vanilla's per-column random snowfall drift so
+ * the overhead volume never slides as one same-direction sheet. Every layer is opaque white
+ * flakes (not a faint transparent haze). The same active sheet, overlay pass opacity, virtual
+ * clock and lightmap apply, and the whole volume is skipped when the player cannot see the
+ * sky so it never snows through roofs.
  * Normal worlds never enter this path at all (they receive no Snow weather sync and keep
  * untouched vanilla code); a Snow world stays managed for all four types, including plain snow
  * which keeps its original speed, texture and no-accumulation rule while gaining the volume.</p>
@@ -136,33 +138,29 @@ public abstract class LevelRendererWeatherMixin {
             this.ticks = (int) whole;
 
             float density = view.density();
+            // Opaque base sheet + extra-flake overlay fade: the current base sheet is always
+            // drawn at full alpha, and only the *added* flakes of the next density tier fade
+            // in above it (snow_dense_extra = heavy's 2 added shifts; snow_blizzard_extra =
+            // blizzard's 3 added shifts). Existing flakes therefore never dim, duplicate or
+            // turn translucent halfway through a transition - it behaves like a vanilla
+            // weather-strength ramp, with linear flake density fade and constant base opacity.
+            // Tier boundaries are seamless because base+extra at t=1 is exactly the next base.
             if (density <= 1.0001f) {
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f);
             } else if (density < 3.0f) {
                 float t = (density - 1.0f) / 2.0f;
-                if (t <= 0.001f) {
-                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f);
-                } else if (t >= 0.999f) {
+                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f);
+                if (t > 0.001f) {
                     this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
-                } else {
-                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f - t);
-                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.DENSE_SNOW_TEXTURE, t);
+                            ClientSnowWeather.DENSE_EXTRA_SNOW_TEXTURE, t);
                 }
             } else if (density < 6.0f) {
                 float t = (density - 3.0f) / 3.0f;
-                if (t <= 0.001f) {
+                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                        ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
+                if (t > 0.001f) {
                     this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
-                } else if (t >= 0.999f) {
-                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, 1.0f);
-                } else {
-                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f - t);
-                    this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, t);
+                            ClientSnowWeather.BLIZZARD_EXTRA_SNOW_TEXTURE, t);
                 }
             } else {
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
@@ -194,13 +192,14 @@ public abstract class LevelRendererWeatherMixin {
             this.snow$passDepth--;
         }
 
-        // Overhead snow-sheet canopy: same active sheet, pass opacity, virtual clock and flow
-        // coherence as this pass, so transitions interpolate across columns and sky together.
+        // Overhead snow-sheet canopy: same active sheet, overlay opacity and virtual clock as
+        // this pass, so transitions add extra flake layers over the opaque sky base together
+        // with the columns. Each canopy layer keeps its own vanilla-style drift direction.
         try {
             ResourceLocation sheet = texture != null ? texture : ClientSnowWeather.VANILLA_SNOW_TEXTURE;
             double virtualTimeTicks = (double) this.ticks + (double) partialTicks;
             SnowCanopyRenderer.render(lightTexture, sheet, alpha, virtualTimeTicks,
-                    this.snow$flowCoherence, camX, camY, camZ);
+                    camX, camY, camZ);
         } catch (Throwable failure) {
             snow$logError("[snow] canopy hook failed - columns remain", failure);
         }
@@ -209,7 +208,7 @@ public abstract class LevelRendererWeatherMixin {
     /**
      * Vanilla binds the rain sheet first and the snow sheet second; after the snow bind, swap in
      * the active transition sheet when this pass has one. Null leaves the vanilla snow texture
-     * untouched (plain snow, medium snow and the vanilla side of a cross-fade).
+     * untouched (plain snow, medium snow and the opaque vanilla base during a transition).
      */
     @Inject(method = RENDER_WEATHER,
             at = @At(value = "INVOKE",
