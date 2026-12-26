@@ -167,13 +167,13 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   (`LevelRenderer.renderSnowAndRain` + the overhead canopy). Speeds are intentionally gentle:
   - **`snow`** - original vanilla snow sheets/texture at **1.0x**, **no snow accumulation**.
   - **`medium snow`** - original vanilla snow texture, slightly faster clock (**1.05x**),
-    accumulation **every 40 ticks** (48 columns attempted per pass, spread across all loaded chunks).
+    accumulation **every 40 ticks** (1024 column attempts per interval, paced every tick across all loaded chunks).
   - **`heavy snow`** - **1.1x** speed, denser 3x sheet
     `assets/snow/textures/environment/snow_dense.png` (3x the flakes of vanilla `snow.png`),
-    accumulation **every 20 ticks** (48 attempts per pass, spread across all loaded chunks).
+    accumulation **every 20 ticks** (1024 attempts per interval, paced every tick across all loaded chunks).
   - **`blizzard`** - **1.2x** speed (only 20% faster than plain snow), densest 6x sheet
-    `assets/snow/textures/environment/snow_blizzard.png`, accumulation **every 10 ticks** (48
-    attempts per pass, spread across all loaded chunks), and
+    `assets/snow/textures/environment/snow_blizzard.png`, accumulation **every 10 ticks** (1024
+    attempts per interval, paced every tick across all loaded chunks), and
     **flow coherence 1**: both per-column `RandomSource.nextGaussian()` drift calls in vanilla
     `renderSnowAndRain` are blended towards fixed values so every snow column animates in the
     same flow direction (downward with the same sideways drift) instead of each column moving
@@ -240,18 +240,20 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   snow to visible trees. Tree heights and the new cover only apply to newly generated chunks -
   create a new Snow world (or explore new terrain) to see them.
 - **Weather-driven accumulation** (`SnowAccumulator`): driven by `SnowWeather` at a smoothly
-  interpolated rate - medium snow settles at one pass every **40 ticks**, heavy snow every
-  **20 ticks** and blizzard every **10 ticks** (passes per second 0.5 / 1 / 2); plain snow's
-  target rate is 0 (never accumulates) and normal vanilla rain/snow in other worlds never
-  accumulates. Transitions ramp the rate with the weather, so accumulation eases in/out
-  instead of snapping. Each pass makes **48 random single-column attempts spread across all
-  loaded/rendered chunks around the players** (the server view-distance square, not a small
-  bubble around the player): a random player, random chunk across the full view-distance
-  square and random column in that chunk. At 48 attempts this is about **24 / 48 / 96 column
-  updates per second across the entire loaded area** for medium/heavy/blizzard, spread
-  uniformly so every loaded chunk slowly accumulates instead of stacking towers next to the
-  player; failed/capped/unloaded/tree-blocked columns are skipped and the remaining attempts
-  continue. Any existing snow layer grows from **layer 1 onward** (`minLayersToGrow` default
+  interpolated rate - medium snow uses a **40-tick** accumulation interval, heavy snow
+  **20 ticks** and blizzard **10 ticks**; plain snow's target rate is 0 (never accumulates)
+  and normal vanilla rain/snow in other worlds never accumulates. Transitions ramp the rate
+  with the weather, so accumulation eases in/out instead of snapping. Each interval makes
+  **1024 random single-column attempts spread across all loaded/rendered chunks around the
+  players** (the server view-distance square, not a small bubble around the player): a random
+  player, random chunk across the full view-distance square and random column in that chunk.
+  The attempts are paced evenly across the ticks of the interval (about 25 / 51 / 102 attempts
+  per tick), i.e. about **512 / 1024 / 2048 column updates per second across the entire loaded
+  area** for medium/heavy/blizzard, spread uniformly so every loaded chunk slowly accumulates
+  instead of stacking towers next to the player. Each individual column is therefore hit only
+  rarely (about once every 35 / 18 / 9 minutes at render distance 32), so towers do not form
+  quickly, while snow builds steadily across the whole loaded world; failed/capped/unloaded/
+  tree-blocked columns are skipped and the remaining attempts continue. Any existing snow layer grows from **layer 1 onward** (`minLayersToGrow` default
   1 - the old 3-layer minimum could leave 1-2 layer columns stuck), 8 layers become a snow
   block with fresh snow on top, and piles stack up to **20 blocks** (160 layers); growth
   starts at each column's `WORLD_SURFACE` height instead of scanning from build limit.
@@ -281,7 +283,7 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   layered snow volume reuses these exact sheets, so no separate sky texture is needed.
 - **Config** `config/snow-world.json` (v8, written with defaults on first run; older configs
   are migrated and rewritten automatically) starts with `initialSnowLayers: 1`,
-  `minLayersToGrow: 1`, `accumulationAttemptsPerInterval: 48`; it tunes the weather phases
+  `minLayersToGrow: 1`, `accumulationAttemptsPerInterval: 1024`; it tunes the weather phases
   and accumulation cadences: `mediumSnowAccumulationIntervalTicks` (default 40),
   `heavySnowAccumulationIntervalTicks` (default 20), `blizzardAccumulationIntervalTicks`
   (default 10), each phase's min/max duration (`snowMinTicks`/`MaxTicks` 6000-12000, medium
@@ -290,8 +292,9 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   old v5 extra snowflake particle fields (`stormSnowParticlesPerPulse`,
   `blizzardSnowParticlesPerPulse`, `stormSnowParticleRadius`) were removed in v6; v7 configs
   migrate to v8, dropping the near-player `accumulationRadiusBlocks` field and resetting the
-  gentle global accumulation defaults (48 attempts per pass across all loaded chunks, passes
-  every 40/20/10 ticks, minLayers 1). Plain snow never accumulates regardless of these values.
+  gentle global accumulation defaults (1024 attempts per interval paced across all loaded
+  chunks, intervals of 40/20/10 ticks, minLayers 1). Plain snow never accumulates regardless
+  of these values.
 
 ## Logging (mandatory convention)
 

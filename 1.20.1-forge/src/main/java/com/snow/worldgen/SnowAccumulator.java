@@ -33,12 +33,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *       smoothly: plain snow's rate is 0 (and normal vanilla rain/snow in other worlds never
  *       accumulates), medium snow runs a pass every 40 ticks by default, heavy snow every 20
  *       ticks and blizzard every 10 ticks, with the rate easing between weather types during
- *       each weather transition. Each pass makes 48 random single-column attempts spread over
- *       ALL loaded/rendered chunks around the players (server view-distance square, not a
- *       near-player bubble; failed/capped columns are skipped and the rest proceed), so a
- *       gentle global cadence makes snow build across the whole loaded area. Every existing
- *       snow layer from layer 1 upwards grows (no 3-layer floor), stacking to 8 layers per
- *       block and up to 20 snow blocks.</li>
+ *       each weather transition. Attempts (1024 per interval) are paced every tick across ALL
+ *       loaded/rendered chunks around the players (server view-distance square, not a
+ *       near-player bubble; failed/capped columns are skipped and the rest proceed), so snow
+ *       builds gently across the whole loaded area: about 512 / 1024 / 2048 column updates per
+ *       second for medium / heavy / blizzard. Every existing snow layer from layer 1 upwards
+ *       grows (no 3-layer floor), stacking to 8 layers per block and up to 20 snow blocks.</li>
  * </ul>
  */
 public final class SnowAccumulator {
@@ -203,26 +203,25 @@ public final class SnowAccumulator {
     }
 
     /**
-     * Runs an accumulation pass: {@code accumulationAttemptsPerInterval} (default 48) random
-     * single-column attempts spread across ALL loaded/rendered chunks around the players (the
-     * server view-distance square), so snow builds across the whole loaded area instead of
-     * clustering next to the player. A failed/capped/tree-blocked/unloaded-column attempt is
-     * skipped and the next attempt continues. {@link SnowWeather} calls this at a smoothly
-     * interpolated rate: settled plain snow's rate is 0 (never accumulates);
-     * medium/heavy/blizzard ramp smoothly between weather types.
+     * Runs {@code attempts} random single-column growth attempts spread across ALL
+     * loaded/rendered chunks around the players (the server view-distance square), so snow
+     * builds across the whole loaded area instead of clustering next to the player. A
+     * failed/capped/tree-blocked/unloaded-column attempt is skipped and the next attempt
+     * continues. {@link SnowWeather} paces the attempts smoothly every tick (about 25 / 51 /
+     * 102 per tick for medium / heavy / blizzard by default) at a smoothly interpolated rate:
+     * settled plain snow's rate is 0 (never accumulates); transitions ease the attempt count.
      */
-    public static void accumulateAroundPlayers(ServerLevel level) {
+    public static void accumulateAttempts(ServerLevel level, int attempts) {
+        if (attempts <= 0) {
+            return;
+        }
         SnowWorldConfig config = SnowWorldConfig.get();
         try {
-            int attempts = config.accumulationAttemptsPerInterval;
-            if (attempts <= 0) {
-                return;
-            }
             for (int i = 0; i < attempts; i++) {
                 accumulateOnce(level, config);
             }
         } catch (Throwable failure) {
-            LOGGER.error("[snow] snow accumulation pass failed", failure);
+            LOGGER.error("[snow] snow accumulation attempts failed", failure);
         }
     }
 

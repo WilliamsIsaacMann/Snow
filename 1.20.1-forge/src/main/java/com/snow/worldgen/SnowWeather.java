@@ -123,6 +123,7 @@ public final class SnowWeather {
     private static double accumulationRateFrom;
     private static double accumulationRateTo;
     private static double accumulationCredit;
+    private static final int MAX_ATTEMPTS_PER_TICK = 1024;
 
     public static Kind current() {
         return current;
@@ -234,18 +235,20 @@ public final class SnowWeather {
                         current.flowCoherence(), accumulationIntervalTicks(config, current));
             }
 
-            // Smoothly interpolated accumulation rate (passes per tick). Plain snow's target rate
-            // is 0, so it never accumulates; transitions ramp the rate instead of snapping.
-            double accRate = lerp(accumulationRateFrom, accumulationRateTo, progress);
-            accumulationCredit += accRate;
-            int passes = 0;
-            while (accumulationCredit >= 1.0 && passes < 8) {
-                accumulationCredit -= 1.0;
-                passes++;
-                SnowAccumulator.accumulateAroundPlayers(overworld);
+            // Smoothly interpolated accumulation rate (single-column attempts per tick). Plain
+            // snow's target rate is 0, so it never accumulates; transitions ramp the attempt
+            // count instead of snapping. Fractional credit is carried so attempts are paced
+            // evenly across ticks rather than bursting at interval boundaries.
+            double attemptsPerTick = lerp(accumulationRateFrom, accumulationRateTo, progress);
+            accumulationCredit += attemptsPerTick;
+            int attempts = (int) accumulationCredit;
+            accumulationCredit -= attempts;
+            if (attempts > MAX_ATTEMPTS_PER_TICK) {
+                attempts = MAX_ATTEMPTS_PER_TICK;
+                accumulationCredit = 0.0; // safety cap
             }
-            if (accumulationCredit >= 1.0) {
-                accumulationCredit = 1.0; // safety cap
+            if (attempts > 0) {
+                SnowAccumulator.accumulateAttempts(overworld, attempts);
             }
         } catch (Throwable failure) {
             LOGGER.error("[snow] weather tick failed", failure);
@@ -353,10 +356,11 @@ public final class SnowWeather {
         };
     }
 
-    /** Steady-state accumulation passes per tick (1 / interval); 0 for plain snow. */
+    /** Steady-state column attempts per tick (attempts / interval); 0 for plain snow. */
     public static double accumulationRate(Kind kind, SnowWorldConfig config) {
         int interval = accumulationIntervalTicks(config, kind);
-        return interval > 0 ? 1.0 / (double) interval : 0.0;
+        int attempts = config.accumulationAttemptsPerInterval;
+        return interval > 0 && attempts > 0 ? attempts / (double) interval : 0.0;
     }
 
     private static double lerp(double from, double to, double progress) {
