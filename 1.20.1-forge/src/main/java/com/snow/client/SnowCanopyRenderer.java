@@ -17,61 +17,58 @@ import net.minecraft.resources.ResourceLocation;
 import org.slf4j.Logger;
 
 /**
- * Client-only overhead snow cover for the Snow weather system, rendered exclusively with the
- * vanilla snow-sheet renderer (no weather particles). It follows the camera-centered layered
- * scrolling-sheet technique used for first-person rain/snow in games (Niniane Wang,
- * "Rendering Falling Rain and Snow", SIGGRAPH 2004 sketches; Natalya Tatarchuk,
- * "Artist-Directable Real-Time Rain Rendering in City Environments"): transparent scrolling
- * snow sheets around the viewpoint instead of particle billboards.
+ * Client-only volumetric overhead/level snow rendering for the Snow weather system, built
+ * exclusively from the vanilla snow-sheet renderer (no weather particles).
  *
- * <p>Vanilla {@code LevelRenderer.renderSnowAndRain} only draws vertical snow columns around
- * the camera, which all terminate above/below the eye, so looking up shows empty sky. Earlier
- * this renderer used polar caps with radial UV scrolling, which produced a visible circular
- * pattern and a hole/pinch over the player. This version instead lays three horizontal
- * **world-aligned planar snow sheets** above the eye (near 0.9, middle 3.2 and far 10 blocks)
- * with UVs mapped directly to world X/Z (U = worldX * uScale, V = worldZ * vScale), keeping
- * vanilla's roughly 4:1 sheet aspect and 3x3-pixel flake shapes square in world space. Because
- * the texture maps across the actual blocks overhead, the snow is visible directly in the
- * player's own column/block with no polar center distortion, and the sheets extend far beyond
- * the view to the horizon (outer radius 60x height, fading only over the last ~1-2 degrees above
- * the horizon) so there is no visible circular disc edge in the sky.</p>
+ * <p>The first versions only placed three camera-centered planar sheets above the eye, which
+ * read as a single flat cloud ceiling. This version layers horizontal snow sheets at
+ * <b>every world block layer</b> in a vertical band around the player ({@code -8..+14} blocks
+ * relative to the player's block Y, at block layer centers {@code blockY + 0.5} so they never
+ * z-fight with block faces). Layers at and below the eye are included (only layers within
+ * 0.6 blocks of the eye are skipped to avoid camera-plane artifacts), so the snow texture
+ * exists at the player's level and below, not only high above; the vertical stack fills the
+ * whole air volume with real layered snowfall depth.</p>
  *
- * <p>Each layer drifts horizontally with the wind (wind speed increases with layer height so
- * near, middle and far flakes have sensible angular speeds); the layers use different wind
- * directions while flow coherence is 0 and converge on one wind direction as coherence reaches
- * 1 for blizzard. Nearer layers are drawn last. The canopy is skipped when the player cannot
- * see the sky (inside buildings/caves), so it never snows through a roof. Alpha comes from the
- * active sheet pass plus per-layer opacity, so the weather density cross-fades and smooth
- * transitions interpolate the canopy with the snow columns.</p>
+ * <p>Each layer spans the entire loaded/rendered area around the camera: horizontal radius is
+ * derived from the client render distance ({@code renderDistanceChunks * 16 * 1.5}, clamped
+ * 128..1024 blocks), with a circular mesh that only alpha-fades to zero in the outermost 20%
+ * near the horizon so there is no visible circle/disc overhead. UVs map directly to world
+ * block X/Z coordinates with the vanilla sheet aspect (U = worldX, V = worldZ * 0.25), so
+ * every block layer carries the real square 3x3-pixel snow texture aligned to the world grid.
+ * Per-layer hashed phase offsets, wind speeds and wind angle offsets keep the layers from
+ * aligning into repeating vertical columns; when flow coherence reaches 1 (blizzard) every
+ * layer's wind direction converges on the common base wind direction, and in other weather
+ * the layers fan gently around it. Every layer receives the same integrated virtual clock,
+ * active snow sheet, pass opacity and lightmap as the vanilla columns, and is skipped when
+ * {@code level.canSeeSky(eye)} is false so it never snows through a roof or cave ceiling.</p>
  */
 public final class SnowCanopyRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int SEGMENTS = 32;
     private static final double TWO_PI = Math.PI * 2.0;
-    /** Base wind direction in world X/Z, radians. */
-    private static final double BASE_WIND_ANGLE = 0.62d;
 
-    /**
-     * Far layer first, near layer last (painter's order for transparency). Heights are blocks
-     * above the camera eye. UV scales keep the 64x256 vanilla snow sheet's pixels square
-     * (uScale = 4 * vScale); ring factors/times height run from directly overhead to the
-     * horizon. Wind speed is in world blocks per virtual tick; angle offset fans the layers
-     * at coherence 0 and converges them to the base wind direction at coherence 1.
-     */
-    private static final Layer[] LAYERS = {
-            new Layer(10.0f,
-                    new float[] {0.0f, 1.5f, 5.0f, 14.0f, 28.0f, 45.0f, 60.0f},
-                    new float[] {1.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.35f, 0.0f},
-                    0.85f, 0.2125f, 0.34f, 0.0120f, 0.16f, 0.37f, 0.19f),
-            new Layer(3.2f,
-                    new float[] {0.0f, 1.5f, 5.0f, 14.0f, 28.0f, 45.0f, 60.0f},
-                    new float[] {1.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.35f, 0.0f},
-                    1.50f, 0.3750f, 0.40f, 0.0095f, -0.10f, 0.73f, 0.61f),
-            new Layer(0.90f,
-                    new float[] {0.0f, 1.5f, 5.0f, 14.0f, 28.0f, 45.0f, 60.0f},
-                    new float[] {1.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.35f, 0.0f},
-                    3.00f, 0.7500f, 0.36f, 0.0075f, -0.18f, 0.11f, 0.83f)
-    };
+    /** World-block layers relative to the player's current block Y (inclusive). */
+    private static final int MIN_BLOCK_OFFSET = -8;
+    private static final int MAX_BLOCK_OFFSET = 14;
+    /** Layers within this vertical distance from the eye are omitted (near-plane comfort). */
+    private static final float MIN_EYE_CLEARANCE = 0.60f;
+
+    /** Vanilla sheet world mapping: 64x256 texture with square 3x3-pixel flakes. */
+    private static final float U_SCALE = 1.0f;
+    private static final float V_SCALE = 0.25f;
+    /** Base horizontal drift in world blocks per virtual tick (per-layer hashed 0.8..1.2x). */
+    private static final float BASE_WIND_BLOCKS_PER_TICK = 0.0065f;
+    private static final double BASE_WIND_ANGLE = 0.62d;
+    private static final float WIND_ANGLE_FAN = 0.35f;
+    /** Per-layer flake opacity; layers closer to the eye get a small visibility bonus. */
+    private static final float BASE_LAYER_OPACITY = 0.10f;
+    private static final float NEAR_LAYER_OPACITY_BONUS = 0.035f;
+    private static final float NEAR_BONUS_RANGE = 8.0f;
+
+    // Radial mesh from the camera's X/Z center to the render-distance horizon. The outer 20%
+    // (0.80R -> R) fades out so the circular coverage boundary is invisible in the sky/air.
+    private static final float[] RING_FACTORS = {0.0f, 0.05f, 0.15f, 0.35f, 0.60f, 0.80f, 1.0f};
+    private static final float[] RING_ALPHAS = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.60f, 0.0f};
 
     private static final float[] COS = new float[SEGMENTS + 1];
     private static final float[] SIN = new float[SEGMENTS + 1];
@@ -88,13 +85,13 @@ public final class SnowCanopyRenderer {
     private static boolean errorLogged;
 
     /**
-     * Draws the overhead snow sheets for one weather sheet pass.
+     * Draws the layered world-block snow volume for one weather sheet pass.
      *
      * @param lightTexture     vanilla lightmap wrapper (re-enabled around the canopy draw)
      * @param texture          active snow sheet (vanilla, dense or blizzard)
      * @param passAlpha        opacity of the current cross-fade pass (1.0 when settled)
      * @param virtualTimeTicks integrated virtual weather clock (includes interpolated speed)
-     * @param coherence        interpolated flow coherence (0 = fanned wind, 1 = common wind)
+     * @param coherence        interpolated flow coherence (0 = fanned winds, 1 = common wind)
      * @param camX             camera world X
      * @param camY             camera world Y (eye position)
      * @param camZ             camera world Z
@@ -114,7 +111,7 @@ public final class SnowCanopyRenderer {
         try {
             BlockPos eyePos = BlockPos.containing(camX, camY, camZ);
             if (!level.canSeeSky(eyePos)) {
-                return; // indoors/overhead cover: never draw a snow ceiling inside a roof
+                return; // indoors/under roof: never draw snow layers through a ceiling
             }
             int packedLight = LevelRenderer.getLightColor(level, eyePos);
             int blockLight = packedLight & 0xFFFF;
@@ -124,11 +121,18 @@ public final class SnowCanopyRenderer {
             int lightSky = (skyLight * 3 + 240) / 4;
             float clampedCoherence = Math.max(0.0f, Math.min(1.0f, coherence));
 
+            int renderDistanceChunks = Math.max(1, minecraft.options.getEffectiveRenderDistance());
+            float radius = Math.max(128.0f,
+                    Math.min(1024.0f, (float) renderDistanceChunks * 16.0f * 1.5f));
+            int baseBlockY = (int) Math.floor(camY);
+
             if (!activationLogged) {
                 activationLogged = true;
-                LOGGER.info("[snow] overhead snow-sheet canopy active: layers={} segments={} sheet={} "
+                LOGGER.info("[snow] layered world snow-sheet volume active: blockLayers={} offsets=[{}..{}] "
+                                + "eyeClearance={} radius={} (renderDistanceChunks={}) segments={} sheet={} "
                                 + "planarWorldUV=true canSeeSkyGate=true",
-                        LAYERS.length, SEGMENTS, texture);
+                        MAX_BLOCK_OFFSET - MIN_BLOCK_OFFSET + 1, MIN_BLOCK_OFFSET, MAX_BLOCK_OFFSET,
+                        MIN_EYE_CLEARANCE, radius, renderDistanceChunks, SEGMENTS, texture);
             }
 
             float[] previousColor = RenderSystem.getShaderColor();
@@ -147,16 +151,24 @@ public final class SnowCanopyRenderer {
                 RenderSystem.setShader(GameRenderer::getParticleShader);
                 RenderSystem.setShaderTexture(0, texture);
                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, passAlpha);
-                // The shadowed vanilla weather pass turned the lightmap off before returning; the
-                // particle shader still samples Sampler2, so turn it back on for the canopy and
-                // restore the off state afterwards.
+                // The shadowed vanilla weather pass turned the lightmap off before returning;
+                // the particle shader still samples Sampler2, so turn it back on for the volume
+                // and restore the off state afterwards.
                 lightTexture.turnOnLightLayer();
 
                 BufferBuilder buffer = Tesselator.getInstance().getBuilder();
                 buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
-                for (Layer layer : LAYERS) {
-                    emitLayer(buffer, layer, virtualTimeTicks, clampedCoherence, lightBlock, lightSky,
-                            camX, camZ);
+                // Above-eye layers: highest (farthest when looking up) first down to nearest.
+                for (int offset = MAX_BLOCK_OFFSET; offset >= MIN_BLOCK_OFFSET; offset--) {
+                    emitWorldLayerIfVisible(buffer, baseBlockY + offset, camX, camY, camZ,
+                            radius, virtualTimeTicks, clampedCoherence, lightBlock, lightSky,
+                            true);
+                }
+                // Below-eye layers: lowest (farthest when looking down) first up to nearest.
+                for (int offset = MIN_BLOCK_OFFSET; offset <= MAX_BLOCK_OFFSET; offset++) {
+                    emitWorldLayerIfVisible(buffer, baseBlockY + offset, camX, camY, camZ,
+                            radius, virtualTimeTicks, clampedCoherence, lightBlock, lightSky,
+                            false);
                 }
                 BufferUploader.drawWithShader(buffer.end());
             } finally {
@@ -169,39 +181,64 @@ public final class SnowCanopyRenderer {
         } catch (Throwable failure) {
             if (!errorLogged) {
                 errorLogged = true;
-                LOGGER.error("[snow] overhead snow-sheet canopy failed - vanilla snow remains", failure);
+                LOGGER.error("[snow] layered world snow-sheet volume failed - vanilla snow remains", failure);
             }
         }
     }
 
-    private static void emitLayer(BufferBuilder buffer, Layer layer, double virtualTimeTicks,
-                                  float coherence, int lightBlock, int lightSky,
-                                  double camX, double camZ) {
-        // World-aligned planar mapping: the pattern is anchored to world X/Z blocks so the
-        // texture directly overhead is the sheet in the player's own column, with square
-        // (3x3 pixel) vanilla flakes and no polar singularity. Only the phase modulo one
-        // texture tile is kept in the base so large world coordinates stay precise.
-        double windAngle = BASE_WIND_ANGLE
-                + (double) layer.windAngleOffset * (1.0d - (double) coherence);
-        double windX = Math.cos(windAngle);
-        double windZ = Math.sin(windAngle);
-        double driftBlocks = virtualTimeTicks * (double) layer.windBlocksPerTick;
-        float uBase = frac(camX * (double) layer.uScale + (double) layer.uOffset
-                + driftBlocks * windX * (double) layer.uScale);
-        float vBase = frac(camZ * (double) layer.vScale + (double) layer.vOffset
-                + driftBlocks * windZ * (double) layer.vScale);
+    private static void emitWorldLayerIfVisible(BufferBuilder buffer, int layerBlockY,
+                                                double camX, double camY, double camZ,
+                                                float radius, double virtualTimeTicks,
+                                                float coherence, int lightBlock, int lightSky,
+                                                boolean above) {
+        // Block layers sit at blockY + 0.5 so no sheet is coplanar with a block top face.
+        float relativeY = ((float) layerBlockY + 0.5f) - (float) camY;
+        if (above) {
+            if (relativeY < MIN_EYE_CLEARANCE) {
+                return;
+            }
+        } else if (relativeY > -MIN_EYE_CLEARANCE) {
+            return;
+        }
+        emitLayer(buffer, layerBlockY, relativeY, camX, camZ, radius,
+                virtualTimeTicks, coherence, lightBlock, lightSky);
+    }
 
-        float[] ringFactors = layer.ringFactors;
-        float[] profile = layer.alphaProfile;
-        for (int ring = 0; ring + 1 < ringFactors.length; ring++) {
-            float innerRadius = layer.height * ringFactors[ring];
-            float outerRadius = layer.height * ringFactors[ring + 1];
-            float innerAlpha = profile[ring] * layer.opacity;
-            float outerAlpha = profile[ring + 1] * layer.opacity;
+    private static void emitLayer(BufferBuilder buffer, int layerBlockY, float relativeY,
+                                  double camX, double camZ, float radius,
+                                  double virtualTimeTicks, float coherence,
+                                  int lightBlock, int lightSky) {
+        // Stable per-world-block-layer variation: phase, wind speed and wind direction fan.
+        float uOffset = hash01(layerBlockY, 1);
+        float vOffset = hash01(layerBlockY, 2);
+        float windFactor = 0.80f + 0.40f * hash01(layerBlockY, 3);
+        float angleOffset = (hash01(layerBlockY, 4) * 2.0f - 1.0f) * WIND_ANGLE_FAN;
+        double windAngle = BASE_WIND_ANGLE + (double) angleOffset * (1.0d - (double) coherence);
+        double windBlocks = virtualTimeTicks
+                * (double) (BASE_WIND_BLOCKS_PER_TICK * windFactor);
+        double driftX = windBlocks * Math.cos(windAngle);
+        double driftZ = windBlocks * Math.sin(windAngle);
+        // Planar UVs anchored to the world block grid (phase modulo one texture tile for
+        // float precision). Increasing U/V shifts the texture opposite the wind direction.
+        float uBase = frac(camX * (double) U_SCALE + (double) uOffset
+                + driftX * (double) U_SCALE);
+        float vBase = frac(camZ * (double) V_SCALE + (double) vOffset
+                + driftZ * (double) V_SCALE);
+        // Layers closer to the eye get a small opacity bonus so nearby layered flakes read
+        // clearly while distant layers stay subtle and avoid a whiteout.
+        float absY = Math.abs(relativeY);
+        float nearWeight = 1.0f - Math.min(1.0f, absY / NEAR_BONUS_RANGE);
+        float opacity = BASE_LAYER_OPACITY + NEAR_LAYER_OPACITY_BONUS * nearWeight;
+
+        for (int ring = 0; ring + 1 < RING_FACTORS.length; ring++) {
+            float innerRadius = radius * RING_FACTORS[ring];
+            float outerRadius = radius * RING_FACTORS[ring + 1];
+            float innerAlpha = RING_ALPHAS[ring] * opacity;
+            float outerAlpha = RING_ALPHAS[ring + 1] * opacity;
 
             for (int segment = 0; segment < SEGMENTS; segment++) {
-                // Local camera-relative world X/Z on the horizontal sheet; the current modelview
-                // already has the camera rotation, exactly like vanilla renderSnowAndRain.
+                // Local camera-relative world X/Z on this horizontal sheet; the current
+                // modelview already has the camera rotation, as in vanilla renderSnowAndRain.
                 float innerX0 = COS[segment] * innerRadius;
                 float innerZ0 = SIN[segment] * innerRadius;
                 float innerX1 = COS[segment + 1] * innerRadius;
@@ -211,25 +248,25 @@ public final class SnowCanopyRenderer {
                 float outerX1 = COS[segment + 1] * outerRadius;
                 float outerZ1 = SIN[segment + 1] * outerRadius;
 
-                float innerU0 = uBase + innerX0 * layer.uScale;
-                float innerU1 = uBase + innerX1 * layer.uScale;
-                float outerU0 = uBase + outerX0 * layer.uScale;
-                float outerU1 = uBase + outerX1 * layer.uScale;
-                float innerV0 = vBase + innerZ0 * layer.vScale;
-                float innerV1 = vBase + innerZ1 * layer.vScale;
-                float outerV0 = vBase + outerZ0 * layer.vScale;
-                float outerV1 = vBase + outerZ1 * layer.vScale;
+                float innerU0 = uBase + innerX0 * U_SCALE;
+                float innerU1 = uBase + innerX1 * U_SCALE;
+                float outerU0 = uBase + outerX0 * U_SCALE;
+                float outerU1 = uBase + outerX1 * U_SCALE;
+                float innerV0 = vBase + innerZ0 * V_SCALE;
+                float innerV1 = vBase + innerZ1 * V_SCALE;
+                float outerV0 = vBase + outerZ0 * V_SCALE;
+                float outerV1 = vBase + outerZ1 * V_SCALE;
 
-                // Polar tessellation with planar world X/Z UVs: at the center all vertices share
-                // the same position and UV, so there is no pole pinch or circular center fade;
-                // the two triangles of each inner quad collapse harmlessly to the wedge triangle.
-                buffer.vertex(innerX0, layer.height, innerZ0).uv(innerU0, innerV0)
+                // Polar tessellation with planar world X/Z UVs: at the center all vertices
+                // share the same position and UV (no pole pinch/center hole/circular pattern);
+                // the two triangles of each inner quad collapse to the wedge triangle.
+                buffer.vertex(innerX0, relativeY, innerZ0).uv(innerU0, innerV0)
                         .color(1.0f, 1.0f, 1.0f, innerAlpha).uv2(lightBlock, lightSky).endVertex();
-                buffer.vertex(innerX1, layer.height, innerZ1).uv(innerU1, innerV1)
+                buffer.vertex(innerX1, relativeY, innerZ1).uv(innerU1, innerV1)
                         .color(1.0f, 1.0f, 1.0f, innerAlpha).uv2(lightBlock, lightSky).endVertex();
-                buffer.vertex(outerX1, layer.height, outerZ1).uv(outerU1, outerV1)
+                buffer.vertex(outerX1, relativeY, outerZ1).uv(outerU1, outerV1)
                         .color(1.0f, 1.0f, 1.0f, outerAlpha).uv2(lightBlock, lightSky).endVertex();
-                buffer.vertex(outerX0, layer.height, outerZ0).uv(outerU0, outerV0)
+                buffer.vertex(outerX0, relativeY, outerZ0).uv(outerU0, outerV0)
                         .color(1.0f, 1.0f, 1.0f, outerAlpha).uv2(lightBlock, lightSky).endVertex();
             }
         }
@@ -239,32 +276,11 @@ public final class SnowCanopyRenderer {
         return (float) (value - Math.floor(value));
     }
 
-    private static final class Layer {
-        final float height;
-        final float[] ringFactors;
-        final float[] alphaProfile;
-        final float uScale;
-        final float vScale;
-        final float opacity;
-        final float windBlocksPerTick;
-        final float windAngleOffset;
-        final float uOffset;
-        final float vOffset;
-
-        Layer(float height, float[] ringFactors, float[] alphaProfile, float uScale, float vScale,
-              float opacity, float windBlocksPerTick, float windAngleOffset,
-              float uOffset, float vOffset) {
-            this.height = height;
-            this.ringFactors = ringFactors;
-            this.alphaProfile = alphaProfile;
-            this.uScale = uScale;
-            this.vScale = vScale;
-            this.opacity = opacity;
-            this.windBlocksPerTick = windBlocksPerTick;
-            this.windAngleOffset = windAngleOffset;
-            this.uOffset = uOffset;
-            this.vOffset = vOffset;
-        }
+    private static float hash01(int key, int salt) {
+        int h = key * 374761393 + salt * 668265263;
+        h = (h ^ (h >>> 13)) * 1274126177;
+        h ^= (h >>> 16);
+        return (float) ((h & 0xFFFFFF) / 16777216.0d);
     }
 
     private SnowCanopyRenderer() {

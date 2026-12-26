@@ -45,15 +45,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * sheets are supersets of the vanilla pattern, so common flakes stay aligned during
  * cross-fades.</p>
  *
- * <p>No weather particles are emitted by the server; the overhead sky is covered exclusively
- * by snow sheets. After each snow-sheet pass, {@link SnowCanopyRenderer} draws three
- * world-aligned planar horizontal snow sheets (near 0.9, middle 3.2, far 10 blocks above the
- * eye, UVs mapped to world X/Z, extending to the horizon, skipped when the player cannot see
- * the sky) from the same active sheet, pass opacity and virtual clock, so looking up shows the
- * real snow texture directly overhead in the player's own block with no circular disc or hole.
+ * <p>No weather particles are emitted by the server; all snow is drawn with snow sheets. After
+ * each snow-sheet pass, {@link SnowCanopyRenderer} draws a layered world-block snow volume:
+ * world-aligned horizontal planar sheets at every block layer {@code blockY + 0.5} in a
+ * vertical band from 8 blocks below the player's block to 14 blocks above (layers at and below
+ * eye level included; only layers within 0.6 blocks of the eye are omitted), spanning the whole
+ * rendered area radius derived from render distance and alpha-fading only in the outermost 20%
+ * near the horizon. UVs map directly to world X/Z blocks so every layer carries the real square
+ * vanilla snow-sheet texture with planar world-grid mapping; per-layer hashed phase/wind/speed
+ * fans the layers in calm weather and converges them to one wind direction at blizzard
+ * coherence 1. The same active sheet, pass opacity, virtual clock and lightmap apply, and the
+ * whole volume is skipped when the player cannot see the sky so it never snows through roofs.
  * Normal worlds never enter this path at all (they receive no Snow weather sync and keep
  * untouched vanilla code); a Snow world stays managed for all four types, including plain snow
- * which keeps its original speed, texture and no-accumulation rule while gaining the canopy.</p>
+ * which keeps its original speed, texture and no-accumulation rule while gaining the volume.</p>
  *
  * <p>Because extra render passes need to call the vanilla method with different textures and
  * opacities, this mixin cancels the original call and invokes the shadowed vanilla renderer

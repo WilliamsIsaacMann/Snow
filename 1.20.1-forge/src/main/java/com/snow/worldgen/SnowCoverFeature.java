@@ -36,9 +36,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>Leftover plants above the snow layer are removed.</li>
  * </ul>
  * <p>Dynamic accumulation is weather-driven (see {@link SnowWeather}): none during plain snow,
- * every 20 ticks during medium snow, every 10 ticks during heavy snow and every 5 ticks during
- * blizzard (with 128 random columns attempted per pass near each player; every existing snow
- * layer from layer 1 upwards can grow, so piles stack well beyond 1 or 3 layers).</p>
+ * every 40 ticks during medium snow, every 20 ticks during heavy snow and every 10 ticks during
+ * blizzard (with 48 random columns attempted per pass spread across all loaded/rendered chunks
+ * around the players, so snow builds gently across the whole loaded area rather than clustering
+ * at one spot; every existing snow layer from layer 1 upwards can grow, so piles stack well
+ * beyond 1 or 3 layers).</p>
  */
 public class SnowCoverFeature extends Feature<NoneFeatureConfiguration> {
     /** Height in full snow blocks placed on top of the terrain/grass block (user: 5 blocks). */

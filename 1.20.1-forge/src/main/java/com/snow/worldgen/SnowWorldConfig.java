@@ -11,11 +11,13 @@ import java.nio.file.Path;
 /**
  * Tunables for the Snow custom world generation section, loaded once per server start from
  * {@code config/snow-world.json}. Defaults match the requested look: static worldgen snow cover
- * (one snow block + one snow layer on exposed blocks/leaves), fast weather-driven accumulation
- * during medium snow (every 20 ticks), heavy snow (every 10 ticks) and blizzard (every 5 ticks)
- * with 128 random columns tried per pass within 32 blocks of players, and no accumulation during
- * plain snow or normal vanilla rain/snow. Every snow layer from layer 1 up can grow (the old
- * 3-layer minimum is gone), so piles visibly stack past 1 and 3 layers into full snow blocks and
+ * (one snow block + one snow layer on exposed blocks/leaves), weather-driven accumulation during
+ * medium snow (every 40 ticks), heavy snow (every 20 ticks) and blizzard (every 10 ticks) with
+ * 48 random columns tried per pass spread across ALL loaded/rendered chunks around the players
+ * (no near-player-only radius; the 48 attempts are divided across the whole loaded view square so
+ * accumulation appears across all loaded chunks at a gentle global rate), and no accumulation
+ * during plain snow or normal vanilla rain/snow. Every snow layer from layer 1 up can grow (the
+ * old 3-layer minimum is gone), so piles can stack past 1 and 3 layers into full snow blocks and
  * upward. Only worlds marked as Snow-generated use these values.
  */
 public final class SnowWorldConfig {
@@ -24,7 +26,7 @@ public final class SnowWorldConfig {
     private static volatile SnowWorldConfig current = new SnowWorldConfig();
 
     /** Version of the config schema; older files are migrated to the new defaults. */
-    public static final int CURRENT_VERSION = 7;
+    public static final int CURRENT_VERSION = 8;
     public int configVersion = CURRENT_VERSION;
 
     /** Snow layers placed above each generated snow block (default 1 = a single thin layer). */
@@ -38,24 +40,22 @@ public final class SnowWorldConfig {
      */
     public int minLayersToGrow = 1;
     /**
-     * Random single-column growth attempts per weather accumulation pass, concentrated near
-     * the players. Each successful attempt adds one layer; failed columns (capped/tree/open
-     * terrain) are skipped and the remaining attempts continue. Default 128 makes accumulation
-     * clearly visible during a weather phase.
+     * Random single-column growth attempts per weather accumulation pass. Each attempt picks
+     * a random column across ALL loaded/rendered chunks around a random player (server view
+     * distance square, same area as the previously rendered chunk pool), so accumulation is
+     * spread across all loaded chunks instead of clustering in a small bubble. Each successful
+     * attempt adds one layer; failed columns (capped/tree/open terrain) are skipped and the
+     * remaining attempts continue. Default 48 with the slower intervals below gives a gentle
+     * global cadence: about 24 / 48 / 96 column updates per second across the whole loaded
+     * area for medium / heavy / blizzard.
      */
-    public int accumulationAttemptsPerInterval = 128;
-    /**
-     * Horizontal block radius around a random player in which each accumulation attempt picks
-     * its column. Keeps visible accumulation near the player instead of scattering across the
-     * entire render-distance square.
-     */
-    public int accumulationRadiusBlocks = 32;
-    /** Medium snow: accumulation pass every 20 ticks. */
-    public int mediumSnowAccumulationIntervalTicks = 20;
-    /** Heavy snow: accumulation pass every 10 ticks. */
-    public int heavySnowAccumulationIntervalTicks = 10;
-    /** Blizzard: accumulation pass every 5 ticks. */
-    public int blizzardAccumulationIntervalTicks = 5;
+    public int accumulationAttemptsPerInterval = 48;
+    /** Medium snow: accumulation pass every 40 ticks (2 seconds). */
+    public int mediumSnowAccumulationIntervalTicks = 40;
+    /** Heavy snow: accumulation pass every 20 ticks (1 second). */
+    public int heavySnowAccumulationIntervalTicks = 20;
+    /** Blizzard: accumulation pass every 10 ticks (0.5 seconds). */
+    public int blizzardAccumulationIntervalTicks = 10;
     /** Chunks around each player dressed with the initial snow cover. */
     public int dressRadiusChunks = 4;
     public int snowMinTicks = 6000;
@@ -122,14 +122,18 @@ public final class SnowWorldConfig {
                     // rendered purely by the snow-sheet renderer; Gson drops the obsolete fields
                     // when the migrated file is rewritten below.
                     if (loaded.configVersion < 7) {
-                        // v6 -> v7: much faster accumulation near players and every snow layer
-                        // from layer 1 can grow (no 3-layer minimum stall).
+                        // v6 -> v7: every snow layer from layer 1 can grow (no 3-layer stall).
                         loaded.minLayersToGrow = 1;
-                        loaded.accumulationAttemptsPerInterval = 128;
-                        loaded.accumulationRadiusBlocks = 32;
-                        loaded.mediumSnowAccumulationIntervalTicks = 20;
-                        loaded.heavySnowAccumulationIntervalTicks = 10;
-                        loaded.blizzardAccumulationIntervalTicks = 5;
+                    }
+                    if (loaded.configVersion < 8) {
+                        // v7 -> v8: accumulation spread across ALL loaded/rendered chunks again
+                        // (the near-player radius was removed) and slowed to a gentle global
+                        // cadence: 48 attempts per pass, passes every 40/20/10 ticks.
+                        loaded.minLayersToGrow = 1;
+                        loaded.accumulationAttemptsPerInterval = 48;
+                        loaded.mediumSnowAccumulationIntervalTicks = 40;
+                        loaded.heavySnowAccumulationIntervalTicks = 20;
+                        loaded.blizzardAccumulationIntervalTicks = 10;
                     }
                     loaded.configVersion = CURRENT_VERSION;
                     migrated = true;
@@ -146,23 +150,23 @@ public final class SnowWorldConfig {
                 Files.writeString(file, GSON.toJson(loaded));
             }
             if (migrated) {
-                LOGGER.info("[snow] migrated old world config to version {} (fast weather-driven accumulation: "
-                        + "snow none, medium {} ticks, heavy {} ticks, blizzard {} ticks; attempts={} radius={} "
-                        + "blocks minLayers={}; smooth transition {} ticks)",
+                LOGGER.info("[snow] migrated old world config to version {} (gentle global accumulation: "
+                        + "snow none, medium {} ticks, heavy {} ticks, blizzard {} ticks; attemptsPerPass={} "
+                        + "spread=ALL_LOADED_CHUNKS minLayers={}; smooth transition {} ticks)",
                         CURRENT_VERSION,
                         loaded.mediumSnowAccumulationIntervalTicks,
                         loaded.heavySnowAccumulationIntervalTicks,
                         loaded.blizzardAccumulationIntervalTicks,
-                        loaded.accumulationAttemptsPerInterval, loaded.accumulationRadiusBlocks,
-                        loaded.minLayersToGrow, loaded.weatherTransitionTicks);
+                        loaded.accumulationAttemptsPerInterval, loaded.minLayersToGrow,
+                        loaded.weatherTransitionTicks);
             }
             LOGGER.info("[snow] world config loaded: initialLayers={} maxSnowBlocks={} minLayers={} "
-                            + "attemptsPerPass={} accumulationRadiusBlocks={} "
+                            + "attemptsPerPass={} accumulationSpread=ALL_LOADED_CHUNKS "
                             + "accumulationTicks(medium={} heavy={} blizzard={}) durations(snow={}-{} "
                             + "medium={}-{} heavy={}-{} blizzard={}-{}) transitionTicks={} "
                             + "weatherParticles=NONE",
                     loaded.initialSnowLayers, loaded.maxSnowBlocks, loaded.minLayersToGrow,
-                    loaded.accumulationAttemptsPerInterval, loaded.accumulationRadiusBlocks,
+                    loaded.accumulationAttemptsPerInterval,
                     loaded.mediumSnowAccumulationIntervalTicks, loaded.heavySnowAccumulationIntervalTicks,
                     loaded.blizzardAccumulationIntervalTicks,
                     loaded.snowMinTicks, loaded.snowMaxTicks,
@@ -183,7 +187,6 @@ public final class SnowWorldConfig {
         this.maxSnowBlocks = clamp(this.maxSnowBlocks, 1, 64);
         this.minLayersToGrow = clamp(this.minLayersToGrow, 1, 8);
         this.accumulationAttemptsPerInterval = clamp(this.accumulationAttemptsPerInterval, 0, 1024);
-        this.accumulationRadiusBlocks = clamp(this.accumulationRadiusBlocks, 4, 128);
         this.mediumSnowAccumulationIntervalTicks = clamp(this.mediumSnowAccumulationIntervalTicks, 1, 12000);
         this.heavySnowAccumulationIntervalTicks = clamp(this.heavySnowAccumulationIntervalTicks, 1, 12000);
         this.blizzardAccumulationIntervalTicks = clamp(this.blizzardAccumulationIntervalTicks, 1, 12000);

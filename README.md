@@ -167,39 +167,49 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   (`LevelRenderer.renderSnowAndRain` + the overhead canopy). Speeds are intentionally gentle:
   - **`snow`** - original vanilla snow sheets/texture at **1.0x**, **no snow accumulation**.
   - **`medium snow`** - original vanilla snow texture, slightly faster clock (**1.05x**),
-    accumulation **every 20 ticks** (128 column attempts per pass, radius 32).
+    accumulation **every 40 ticks** (48 columns attempted per pass, spread across all loaded chunks).
   - **`heavy snow`** - **1.1x** speed, denser 3x sheet
     `assets/snow/textures/environment/snow_dense.png` (3x the flakes of vanilla `snow.png`),
-    accumulation **every 10 ticks** (128 attempts per pass, radius 32).
+    accumulation **every 20 ticks** (48 attempts per pass, spread across all loaded chunks).
   - **`blizzard`** - **1.2x** speed (only 20% faster than plain snow), densest 6x sheet
-    `assets/snow/textures/environment/snow_blizzard.png`, accumulation **every 5 ticks** (128
-    attempts per pass, radius 32), and
+    `assets/snow/textures/environment/snow_blizzard.png`, accumulation **every 10 ticks** (48
+    attempts per pass, spread across all loaded chunks), and
     **flow coherence 1**: both per-column `RandomSource.nextGaussian()` drift calls in vanilla
     `renderSnowAndRain` are blended towards fixed values so every snow column animates in the
     same flow direction (downward with the same sideways drift) instead of each column moving
-    its own way; the canopy wind directions converge to one wind direction as well.
-  **Overhead sky cover (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain` only draws vertical
-  columns around the player, which end above/below the camera, so looking straight up showed
-  empty sky. In every Snow world (all four types, including plain snow) a client-only canopy
-  now fills the entire sky using the same snow-sheet renderer only: **three world-aligned
-  horizontal planar snow sheets** above the eye at 0.90 (right overhead, inside the player's
-  own block column), 3.2 and 10.0 blocks. UVs map directly to world X/Z (`u = worldX * uScale`,
-  `v = worldZ * vScale`, 4:1 aspect like vanilla `snow.png`) so the cube/block overhead shows
-  the real square 3x3-pixel flake sheet with no polar warp, center hole or circular disc: the
-  sheet extends far beyond the view to the horizon (outer radius 60x height, alpha fading only
-  in the last 1-2 degrees above the horizon) and layers drift with the wind with speeds that
-  scale with height (near faster angularly, far slower), fanning slightly at coherence 0 and
-  converging to one wind direction at blizzard coherence 1. Each sheet samples the **same
-  active snow sheet** as the current weather pass (vanilla, `snow_dense` or `snow_blizzard`),
-  the vanilla lightmap at the camera, is depth-tested against the world, and is skipped when
-  the player cannot see the sky (`canSeeSky`) so it never snows through a roof. Planar
-  layering follows the camera-centered layered scrolling-sheet approach used for real-time
-  rain/snow volumes (Niniane Wang, "Rendering Falling Rain and Snow", SIGGRAPH 2004 sketches;
-  Natalya Tatarchuk, "Artist-Directable Real-Time Rain Rendering in City Environments",
-  Advances in Real-Time Rendering in Games) adapted to world-space sheets. Normal worlds and
-  the menu world never receive Snow weather sync and stay completely untouched vanilla; inside
-  a Snow world the client stays "managed" for every type so plain snow keeps its original
-  columns/speed/no-accumulation but also gains the overhead canopy.
+    its own way; the layered snow-volume wind directions converge to one wind direction as well.
+  **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
+  only draws vertical columns around the player, which end above/below the camera, so looking
+  straight up showed empty sky. In every Snow world (all four types, including plain snow) a
+  client-only volume now uses the same snow-sheet renderer only: **horizontal world-aligned
+  snow sheets at every world block layer** in a vertical band from **8 blocks below the
+  player's block to 14 blocks above** (layer Y = world block Y + 0.5 so no plane is coplanar
+  with block faces; layers within 0.6 blocks of the eye are omitted for near-plane comfort).
+  This includes layers at the player's level and below, not just overhead, filling the air
+  around the player with layered snowfall texture. Every layer spans **all rendered areas**:
+  its horizontal radius follows the client render distance
+  (`renderDistanceChunks * 16 * 1.5`, clamped 128-1024 blocks, covering the loaded square's
+  corners) and only alpha-fades over the outermost 20% near the horizon, so there is no
+  circle/disc edge overhead. UVs map directly to world block X/Z (`U = worldX`,
+  `V = worldZ * 0.25`, vanilla `64x256` 4:1 aspect) so every block layer shows the real
+  square 3x3-pixel flake sheet on the world grid, with no polar warp/center hole. Per-layer
+  hashed phase offsets, speeds (0.8-1.2x of 0.0065 blocks/tick) and small wind-angle fan
+  (plus/minus 0.35 rad) keep layers from forming vertical repeated columns; at blizzard flow
+  coherence 1 all layers converge on one wind direction. Layer opacity is 0.10-0.135 (near
+  layers slightly stronger), and the volume uses the **same active snow sheet** as the
+  current weather pass (vanilla, `snow_dense`, `snow_blizzard`), the same integrated virtual
+  clock and pass opacity, the vanilla lightmap at the camera, depth testing without depth
+  writes, and is skipped when `canSeeSky(eye)` is false so it never snows through a roof or
+  cave ceiling. World-block layer heights use the block index + 0.5 so the layers stay aligned
+  to real blocks as the player moves vertically, while the world-grid UVs keep texture flakes
+  anchored to the terrain grid horizontally. The layered-sheet approach follows the
+  camera-centered scrolling-sheet volume technique (Niniane Wang, "Rendering Falling Rain
+  and Snow", SIGGRAPH 2004 sketches; Natalya Tatarchuk, "Artist-Directable Real-Time Rain
+  Rendering in City Environments", Advances in Real-Time Rendering in Games) extended into a
+  world-block-layered volume for all heights and areas. Normal worlds and the menu world never
+  receive Snow weather sync and stay completely untouched vanilla; inside a Snow world the
+  client stays "managed" for every type so plain snow keeps its original columns/speed/no
+  accumulation but also gains the layered snow volume.
   **Smooth transitions**: every weather change eases over `weatherTransitionTicks` (default
   **200 ticks = 10 s**) with smoothstep easing. The client interpolates speed, flake density
   and flow coherence from its current visual snapshot to the new weather, so snow transforms
@@ -230,17 +240,21 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   snow to visible trees. Tree heights and the new cover only apply to newly generated chunks -
   create a new Snow world (or explore new terrain) to see them.
 - **Weather-driven accumulation** (`SnowAccumulator`): driven by `SnowWeather` at a smoothly
-  interpolated rate - medium snow settles at one pass every **20 ticks**, heavy snow every
-  **10 ticks** and blizzard every **5 ticks**; plain snow's target rate is 0 (never
-  accumulates) and normal vanilla rain/snow in other worlds never accumulates. Transitions
-  ramp the rate with the weather, so accumulation eases in/out instead of snapping. Each pass
-  makes **128 random single-column attempts within 32 blocks of the players**
-  (`accumulationAttemptsPerInterval`, `accumulationRadiusBlocks`); failed/capped/tree-blocked
-  columns are skipped and the remaining attempts continue, so one bad pick never wastes a
-  pass. Any existing snow layer grows from **layer 1 onward** (`minLayersToGrow` default 1 -
-  the old 3-layer minimum was what could leave layers stuck at 1-3), 8 layers become a snow
-  block with fresh snow on top, and piles stack up to a maximum of **20 blocks** (160 layers);
-  growth starts at each column's `WORLD_SURFACE` height instead of scanning from build limit.
+  interpolated rate - medium snow settles at one pass every **40 ticks**, heavy snow every
+  **20 ticks** and blizzard every **10 ticks** (passes per second 0.5 / 1 / 2); plain snow's
+  target rate is 0 (never accumulates) and normal vanilla rain/snow in other worlds never
+  accumulates. Transitions ramp the rate with the weather, so accumulation eases in/out
+  instead of snapping. Each pass makes **48 random single-column attempts spread across all
+  loaded/rendered chunks around the players** (the server view-distance square, not a small
+  bubble around the player): a random player, random chunk across the full view-distance
+  square and random column in that chunk. At 48 attempts this is about **24 / 48 / 96 column
+  updates per second across the entire loaded area** for medium/heavy/blizzard, spread
+  uniformly so every loaded chunk slowly accumulates instead of stacking towers next to the
+  player; failed/capped/unloaded/tree-blocked columns are skipped and the remaining attempts
+  continue. Any existing snow layer grows from **layer 1 onward** (`minLayersToGrow` default
+  1 - the old 3-layer minimum could leave 1-2 layer columns stuck), 8 layers become a snow
+  block with fresh snow on top, and piles stack up to **20 blocks** (160 layers); growth
+  starts at each column's `WORLD_SURFACE` height instead of scanning from build limit.
 - **Mob spawning blocked at the root** (`SnowWorldRules`): biome spawners empty +
   `creature_spawn_probability: 0`, noise settings `disable_mob_generation: true`,
   `doMobSpawning` false, plus `MobSpawnEvent.SpawnPlacementCheck`/`FinalizeSpawn` and
@@ -264,20 +278,20 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   cross-fade keeps common flakes aligned) under `assets/snow/textures/environment/` from
   vanilla `assets/minecraft/textures/environment/snow.png` by overlaying wrapped shifted
   copies of its flakes. Snow and medium snow use the original vanilla sheet untouched. The
-  overhead canopy reuses these exact sheets, so no separate sky texture is needed.
-- **Config** `config/snow-world.json` (v7, written with defaults on first run; older configs
+  layered snow volume reuses these exact sheets, so no separate sky texture is needed.
+- **Config** `config/snow-world.json` (v8, written with defaults on first run; older configs
   are migrated and rewritten automatically) starts with `initialSnowLayers: 1`,
-  `minLayersToGrow: 1`, `accumulationAttemptsPerInterval: 128` and
-  `accumulationRadiusBlocks: 32`; it tunes the weather phases and accumulation cadences:
-  `mediumSnowAccumulationIntervalTicks` (default 20), `heavySnowAccumulationIntervalTicks`
-  (default 10), `blizzardAccumulationIntervalTicks` (default 5), each phase's min/max
-  duration (`snowMinTicks`/`MaxTicks` 6000-12000, medium 3000-6000, heavy 3000-6000, blizzard
-  1500-3000), `weatherTransitionTicks` (default 200; 0 disables smooth transitions), max snow
-  blocks, dress radius and the ice tint channels. The old v5 extra snowflake particle fields
-  (`stormSnowParticlesPerPulse`, `blizzardSnowParticlesPerPulse`, `stormSnowParticleRadius`)
-  were removed in v6; v6 configs migrate to v7 with the faster accumulation defaults (128
-  attempts, radius 32, minLayers 1, 20/10/5-tick passes). Plain snow never accumulates
-  regardless of these values.
+  `minLayersToGrow: 1`, `accumulationAttemptsPerInterval: 48`; it tunes the weather phases
+  and accumulation cadences: `mediumSnowAccumulationIntervalTicks` (default 40),
+  `heavySnowAccumulationIntervalTicks` (default 20), `blizzardAccumulationIntervalTicks`
+  (default 10), each phase's min/max duration (`snowMinTicks`/`MaxTicks` 6000-12000, medium
+  3000-6000, heavy 3000-6000, blizzard 1500-3000), `weatherTransitionTicks` (default 200; 0
+  disables smooth transitions), max snow blocks, dress radius and the ice tint channels. The
+  old v5 extra snowflake particle fields (`stormSnowParticlesPerPulse`,
+  `blizzardSnowParticlesPerPulse`, `stormSnowParticleRadius`) were removed in v6; v7 configs
+  migrate to v8, dropping the near-player `accumulationRadiusBlocks` field and resetting the
+  gentle global accumulation defaults (48 attempts per pass across all loaded chunks, passes
+  every 40/20/10 ticks, minLayers 1). Plain snow never accumulates regardless of these values.
 
 ## Logging (mandatory convention)
 
