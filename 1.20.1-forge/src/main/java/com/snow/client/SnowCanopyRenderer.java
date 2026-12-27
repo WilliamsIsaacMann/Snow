@@ -24,16 +24,20 @@ import org.slf4j.Logger;
  *
  * <p>The first versions only placed three camera-centered planar sheets above the eye, which
  * read as a single flat cloud ceiling; later versions layered horizontal sheets at every block
- * layer, which still read as "horizontal snow". This version layers <b>slanted</b> snow sheets
- * at every world block layer in a vertical band around the player ({@code -8..+14} blocks
- * relative to the player's block Y, anchored at block layer centers {@code blockY + 0.5} so
- * they never z-fight with block faces). Each sheet is tilted by {@link CanopySlant#SLOPE}
- * (24 degrees) along that layer's own wind direction, so its flakes drift diagonally downward
- * instead of horizontally; parallel layers stay one vertical block apart everywhere. Layers at
- * and below the eye are included (only layers anchored within 0.6 blocks of the eye are skipped
- * to avoid camera-plane artifacts), so the snow texture exists at the player's level and
- * below, not only high above. UVs remain planar world X/Z; the texture drift still runs at the
- * vanilla 0.5 texture-pixel/tick speed, now turned into a diagonal fall along the slope.</p>
+ * layer, which still read as "horizontal snow". This version uses <b>slanted</b> snow sheets
+ * that are parallel and world-anchored across the whole world: every layer is a plane tilted
+ * by {@link CanopySlant#SLOPE} (24 degrees) along the fixed world diagonal, with the integer
+ * layer index giving a plane every 1 vertical block in <b>every horizontal block column</b>
+ * (formerly each tilted layer passed through the camera column with its own random slope, so
+ * layers drifted out of other columns). All sheets therefore form the same evenly spaced
+ * layered volume as the original horizontal sheets, now slanted uniformly around the player
+ * and fixed in world space as the camera moves. Per-layer drift headings vary within +/-70
+ * degrees of the downhill slant direction, so every layer's flakes fall diagonally down the
+ * sheet in a different horizontal heading and never rise or slide flat. Layers at and below
+ * the eye are included (only layers anchored within 0.6 blocks of the eye are skipped), so the
+ * snow texture exists at the player's level and below, not only high above. UVs remain planar
+ * world X/Z; the texture drift still runs at the vanilla 0.5 texture-pixel/tick speed, now
+ * turned into a diagonal fall along the slope.</p>
  *
  * <p>Each layer spans the entire loaded/rendered area around the camera: horizontal radius is
  * derived from the client render distance ({@code renderDistanceChunks * 16 * 1.5}, clamped
@@ -149,20 +153,31 @@ public final class SnowCanopyRenderer {
             // swallowed it (80% of the fog span; blizzard 19.6 blocks). Plain snow's fade end is
             // beyond the normal view, so its canopy still spans the full render radius.
             float snowRadius = Math.min(radius, WeatherFog.snowflakeFadeEndBlocks(fogHarshness));
-            int baseBlockY = (int) Math.floor(camY);
+            // World-fixed parallel slanted layers: plane worldY = layerIndex + 0.5 +
+            // SLOPE * (worldX*SLANT_COS + worldZ*SLANT_SIN). Pick the integer layer indices
+            // whose planes sit in the usual [-8..+14] vertical band at the camera column; every
+            // horizontal block column gets the same evenly spaced stack because all layers
+            // share one slant.
+            double slantShift = (double) CanopySlant.SLOPE
+                    * (camX * (double) CanopySlant.SLANT_COS + camZ * (double) CanopySlant.SLANT_SIN);
+            int baseLayerIndex = (int) Math.floor(camY - slantShift - 0.5d);
 
             if (!activationLogged) {
                 activationLogged = true;
                 LOGGER.info("[snow] layered world snow-sheet volume active: blockLayers={} offsets=[{}..{}] "
                                 + "eyeClearance={} radius={} snowflakeRadius={} (renderDistanceChunks={}) "
                                 + "segments={} sheet={} planarWorldUV=true opaqueWhiteFlakes=true "
-                                + "perLayerRandomDrift=true slanted=true slantDegrees={} slantSlope={} "
+                                + "perLayerRandomDrift=true slanted=true allBlockColumns=true "
+                                + "parallelLayers=true worldAnchored=true slantDegrees={} slantSlope={} "
+                                + "slantAzimuthDegrees={} windSpreadDegrees={} "
                                 + "vanillaSnowSpeed=true windBlocksPerTick={} "
                                 + "canSeeSkyGate=true fogCover=vertex-alpha fadeFraction={} fadeEnd={}m "
                                 + "at harshness={}",
                         MAX_BLOCK_OFFSET - MIN_BLOCK_OFFSET + 1, MIN_BLOCK_OFFSET, MAX_BLOCK_OFFSET,
                         MIN_EYE_CLEARANCE, radius, snowRadius, renderDistanceChunks, SEGMENTS,
                         texture, CanopySlant.SLANT_ANGLE_DEGREES, CanopySlant.SLOPE,
+                        (float) Math.toDegrees((double) CanopySlant.SLANT_AZIMUTH_RADIANS),
+                        CanopySlant.MAX_WIND_OFFSET_DEGREES,
                         CanopyDrift.BLOCKS_PER_TICK, WeatherFog.SNOWFLAKE_FADE_FRACTION,
                         WeatherFog.snowflakeFadeEndBlocks(fogHarshness), fogHarshness);
             }
@@ -192,15 +207,15 @@ public final class SnowCanopyRenderer {
                 buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
                 // Above-eye layers: highest (farthest when looking up) first down to nearest.
                 for (int offset = MAX_BLOCK_OFFSET; offset >= MIN_BLOCK_OFFSET; offset--) {
-                    emitWorldLayerIfVisible(buffer, baseBlockY + offset, camX, camY, camZ,
-                            radius, snowRadius, fogHarshness, virtualTimeTicks, lightBlock,
-                            lightSky, true);
+                    emitWorldLayerIfVisible(buffer, baseLayerIndex + offset, slantShift, camY,
+                            camX, camZ, radius, snowRadius, fogHarshness, virtualTimeTicks,
+                            lightBlock, lightSky, true);
                 }
                 // Below-eye layers: lowest (farthest when looking down) first up to nearest.
                 for (int offset = MIN_BLOCK_OFFSET; offset <= MAX_BLOCK_OFFSET; offset++) {
-                    emitWorldLayerIfVisible(buffer, baseBlockY + offset, camX, camY, camZ,
-                            radius, snowRadius, fogHarshness, virtualTimeTicks, lightBlock,
-                            lightSky, false);
+                    emitWorldLayerIfVisible(buffer, baseLayerIndex + offset, slantShift, camY,
+                            camX, camZ, radius, snowRadius, fogHarshness, virtualTimeTicks,
+                            lightBlock, lightSky, false);
                 }
                 BufferUploader.drawWithShader(buffer.end());
             } finally {
@@ -218,14 +233,17 @@ public final class SnowCanopyRenderer {
         }
     }
 
-    private static void emitWorldLayerIfVisible(BufferBuilder buffer, int layerBlockY,
-                                                double camX, double camY, double camZ,
+    private static void emitWorldLayerIfVisible(BufferBuilder buffer, int layerIndex,
+                                                double slantShift, double camY,
+                                                double camX, double camZ,
                                                 float radius, float snowRadius, float fogHarshness,
                                                 double virtualTimeTicks,
                                                 int lightBlock, int lightSky,
                                                 boolean above) {
-        // Block layers sit at blockY + 0.5 so no sheet is coplanar with a block top face.
-        float relativeY = ((float) layerBlockY + 0.5f) - (float) camY;
+        // Plane height at the camera's X/Z column relative to the eye: worldY(camera column)
+        // minus camY. All layers share one slant, so adjacent layerIndex values stay exactly
+        // 1 vertical block apart at every horizontal world position (all block columns).
+        float relativeY = (float) ((double) layerIndex + 0.5d + slantShift - camY);
         if (above) {
             if (relativeY < MIN_EYE_CLEARANCE) {
                 return;
@@ -233,26 +251,25 @@ public final class SnowCanopyRenderer {
         } else if (relativeY > -MIN_EYE_CLEARANCE) {
             return;
         }
-        emitLayer(buffer, layerBlockY, relativeY, camX, camZ, radius, snowRadius, fogHarshness,
+        emitLayer(buffer, layerIndex, relativeY, camX, camZ, radius, snowRadius, fogHarshness,
                 virtualTimeTicks, lightBlock, lightSky);
     }
 
-    private static void emitLayer(BufferBuilder buffer, int layerBlockY, float relativeY,
+    private static void emitLayer(BufferBuilder buffer, int layerIndex, float relativeY,
                                   double camX, double camZ, float radius, float snowRadius,
                                   float fogHarshness, double virtualTimeTicks,
                                   int lightBlock, int lightSky) {
-        // Stable per-world-block-layer variation: texture phase and a full-circle random drift
-        // direction. Speed is now identical on every layer - the exact vanilla snow vertical
-        // scroll speed (1/128 blocks/tick -> 0.5 texture pixels/tick on both planar axes) - so
-        // the overhead animation matches vanilla snow instead of some layers crawling at 0.6x.
-        float uOffset = hash01(layerBlockY, 1);
-        float vOffset = hash01(layerBlockY, 2);
-        double windAngle = TWO_PI * (double) hash01(layerBlockY, 4);
+        // Stable per-world-layer variation: texture phase and a wind heading spread within
+        // +/-70 degrees of the fixed downhill slant direction, so every layer falls diagonally
+        // down the slanted sheet in a different horizontal heading (never uphill, never flat).
+        // Speed is identical on every layer: the exact vanilla snow scroll speed
+        // (1/128 blocks/tick -> 0.5 texture pixels/tick on both planar axes).
+        float uOffset = hash01(layerIndex, 1);
+        float vOffset = hash01(layerIndex, 2);
+        double windAngle = (double) CanopySlant.driftAngle(hash01(layerIndex, 4));
         double windBlocks = CanopyDrift.windBlocks(virtualTimeTicks);
         double driftX = windBlocks * Math.cos(windAngle);
         double driftZ = windBlocks * Math.sin(windAngle);
-        float slantCos = (float) Math.cos(windAngle);
-        float slantSin = (float) Math.sin(windAngle);
         // Planar UVs anchored to the world block grid (phase modulo one texture tile for
         // float precision). Increasing U/V shifts the texture opposite the wind direction.
         float uBase = frac(camX * (double) U_SCALE + (double) uOffset
@@ -280,13 +297,13 @@ public final class SnowCanopyRenderer {
                 float outerX1 = COS[segment + 1] * outerRadius;
                 float outerZ1 = SIN[segment + 1] * outerRadius;
 
-                // Slanted sheet: height varies along the layer's wind direction so the planar
-                // texture drift becomes a diagonal fall. Each vertex uses its own 3D camera
-                // distance for the snowflake fog fade.
-                float innerY0 = CanopySlant.planeY(relativeY, innerX0, innerZ0, slantCos, slantSin);
-                float innerY1 = CanopySlant.planeY(relativeY, innerX1, innerZ1, slantCos, slantSin);
-                float outerY0 = CanopySlant.planeY(relativeY, outerX0, outerZ0, slantCos, slantSin);
-                float outerY1 = CanopySlant.planeY(relativeY, outerX1, outerZ1, slantCos, slantSin);
+                // Slanted world-fixed sheet: height follows the shared 45-degree slant plane so
+                // all parallel layers stay 1 vertical block apart in every block column. Each
+                // vertex uses its own true 3D camera distance for the snowflake fog fade.
+                float innerY0 = CanopySlant.planeY(relativeY, innerX0, innerZ0);
+                float innerY1 = CanopySlant.planeY(relativeY, innerX1, innerZ1);
+                float outerY0 = CanopySlant.planeY(relativeY, outerX0, outerZ0);
+                float outerY1 = CanopySlant.planeY(relativeY, outerX1, outerZ1);
                 float innerAlpha0 = innerHorizon * WeatherFog.snowflakeVisibility(
                         distance3D(innerX0, innerY0, innerZ0), fogHarshness);
                 float innerAlpha1 = innerHorizon * WeatherFog.snowflakeVisibility(

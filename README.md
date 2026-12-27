@@ -256,15 +256,18 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
   only draws vertical columns around the player, which end above/below the camera, so looking
   straight up showed empty sky. In every Snow world (all four types, including plain snow) a
-  client-only volume now uses the same snow-sheet renderer only: **slanted world-aligned snow
-  sheets at every world block layer** in a vertical band from **8 blocks below the player's
-  block to 14 blocks above** (each layer is anchored at world block Y + 0.5 so no sheet is
-  coplanar with block faces; layers anchored within 0.6 blocks of the eye are omitted for
-  near-plane comfort). Each sheet is tilted **24 degrees from horizontal** (`CanopySlant.SLOPE
-  = 0.445`) along its own wind direction, so its flakes drift diagonally downward instead of
-  horizontally; at the camera's vertical column every layer keeps its block-layer offset.
-  This includes layers at the player's level and below, not just overhead, filling the air
-  around the player with layered snowfall texture. Every layer spans **all rendered areas**:
+  client-only volume now uses the same snow-sheet renderer only: **slanted, parallel,
+  world-anchored snow sheets at every world block layer** in a vertical band from **8 blocks
+  below the player's block to 14 blocks above** (layer index + 0.5 keeps every sheet grid
+  aligned; layers anchored within 0.6 blocks of the eye are omitted for near-plane comfort).
+  Every sheet shares one fixed tilt: **24 degrees from horizontal** (`CanopySlant.SLOPE =
+  0.445`) rising along the world +X/+Z diagonal (45 degree azimuth), and planes satisfy
+  `worldY = layerIndex + 0.5 + SLOPE * (worldX*cos45 + worldZ*sin45)`. Because all sheets are
+  parallel and world-anchored, adjacent layers stay exactly **1 vertical block apart in every
+  block column of the world** (no longer only near the camera column) and remain fixed in world
+  space as the player moves - the same evenly spaced layered volume as the old horizontal
+  sheets, tilted uniformly everywhere. This includes layers at the player's level and below,
+  not just overhead, filling the air around the player with layered snowfall texture. Every layer spans **all rendered areas**:
   its horizontal radius follows the client render distance
   (`renderDistanceChunks * 16 * 1.5`, clamped 128-1024 blocks, covering the loaded square's
   corners) and only alpha-fades over the outermost 20% near the horizon, so there is no
@@ -278,20 +281,22 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   slant turns that drift into a diagonal fall with a small downward vertical component
   (`CanopySlantTest`). The previous
   0.6-1.4x speed variation around 0.0065 blocks/tick made several overhead layers visibly too
-  slow; speed is now constant across all layers. Per-layer hashed phase offsets and a
-  **full-circle random drift direction per layer** reproduce vanilla's per-column random
-  snowfall drift variation rather than one shared wind direction, so the overhead volume never
-  reads as a single sheet sliding the same way (even in blizzard); layers never form vertical
-  repeated columns.
+  slow; speed is now constant across all layers. Per-layer hashed phase offsets and wind
+  headings spread **+/-70 degrees around the downhill slant direction** (`CanopySlant.
+  driftAngle`) make every layer fall diagonally down the tilted sheet in a different horizontal
+  heading, so the overhead volume never reads as one sheet sliding the same way and no flake
+  ever slides uphill or flat; layers never form vertical repeated columns.
   Every layer is **opaque pure-white flakes (layer opacity 1.0)** using the exact binary
   white/transparent flake texture of vanilla `snow.png`, not a faint transparent haze - only
   the outermost horizon mesh ring alpha-fades to hide the circle edge. The volume uses the
   **same active snow sheet** as the current weather pass (vanilla, dense, blizzard sheets or
   their extra-flake overlays during a transition), the same integrated virtual clock and pass
   opacity, a full-bright (240,240) lightmap, depth testing without depth writes, and is
-  skipped when `canSeeSky(eye)` is false so it never snows through a roof or cave ceiling. World-block layer heights use the block index + 0.5 so the layers stay aligned
-  to real blocks as the player moves vertically, while the world-grid UVs keep texture flakes
-  anchored to the terrain grid horizontally. The layered-sheet approach follows the
+  skipped when `canSeeSky(eye)` is false so it never snows through a roof or cave ceiling.
+  World-anchored slanted layer heights keep the stack fixed in world space as the player moves
+  (the integer layer index selects the planes in the -8..+14 band at the camera), while the
+  world-grid UVs keep texture flakes anchored to the terrain grid horizontally. The
+  layered-sheet approach follows the
   camera-centered scrolling-sheet volume technique (Niniane Wang, "Rendering Falling Rain
   and Snow", SIGGRAPH 2004 sketches; Natalya Tatarchuk, "Artist-Directable Real-Time Rain
   Rendering in City Environments", Advances in Real-Time Rendering in Games) extended into a

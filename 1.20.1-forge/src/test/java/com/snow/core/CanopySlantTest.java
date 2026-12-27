@@ -7,27 +7,51 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CanopySlantTest {
     @Test
-    void sheetIsAnchoredAtCameraColumnAndTiltsAlongWind() {
-        // Anchor at camera X/Z (0,0) keeps the layer's requested vertical offset.
-        assertEquals(5.0f, CanopySlant.planeY(5.0f, 0.0f, 0.0f, 1.0f, 0.0f), 0.0001f);
-        // Along the wind direction the sheet rises by SLOPE per block.
+    void sheetIsAnchoredAtCameraColumnAndTiltsAlongFixedWorldDiagonal() {
+        assertEquals(5.0f, CanopySlant.planeY(5.0f, 0.0f, 0.0f), 0.0001f);
+        // Along the 45-degree world diagonal (+X/+Z) the sheet rises by SLOPE per block.
+        float along = 1.0f / (float) Math.sqrt(2.0d);
         assertEquals(5.0f + CanopySlant.SLOPE,
-                CanopySlant.planeY(5.0f, 1.0f, 0.0f, 1.0f, 0.0f), 0.0001f);
-        // Perpendicular to the wind the sheet stays level.
+                CanopySlant.planeY(5.0f, along, along), 0.0001f);
+        // Perpendicular to the slant direction the sheet stays level.
         assertEquals(5.0f,
-                CanopySlant.planeY(5.0f, 0.0f, 1.0f, 1.0f, 0.0f), 0.0001f);
+                CanopySlant.planeY(5.0f, along, -along), 0.0001f);
     }
 
     @Test
-    void flakesMoveDownhillAlongTheirSlantedSheet() {
-        // Texture flakes move opposite the drift vector (+wind): from +x back toward 0, the
-        // sheet height drops, so the flake falls as it drifts.
-        float cos = (float) Math.cos(0.7d);
-        float sin = (float) Math.sin(0.7d);
-        float atUpwind = CanopySlant.planeY(2.0f, -2.0f * cos, -2.0f * sin, cos, sin);
-        float atDownwind = CanopySlant.planeY(2.0f, 2.0f * cos, 2.0f * sin, cos, sin);
-        assertTrue(atDownwind > atUpwind, "sheet must rise along +wind");
-        assertEquals(4.0f * CanopySlant.SLOPE, atDownwind - atUpwind, 0.0001f);
+    void everyBlockColumnGetsTheSameEvenlySpacedLayerStack() {
+        // One vertical block of anchor separation is exactly one vertical block apart at every
+        // horizontal position: all block columns carry the full stack of tilted layers.
+        float[][] columns = {{0.0f, 0.0f}, {12.0f, -35.0f}, {-200.0f, 140.0f}, {500.0f, 500.0f}};
+        for (float[] column : columns) {
+            float lower = CanopySlant.planeY(3.0f, column[0], column[1]);
+            float upper = CanopySlant.planeY(4.0f, column[0], column[1]);
+            assertEquals(1.0f, upper - lower, 0.0001f,
+                    "adjacent layers must stay 1 block apart in every block column");
+        }
+    }
+
+    @Test
+    void flakesFallDownhillWithVariedHeadings() {
+        // Headings span +/-70 degrees around the slant azimuth, with a downhill fall everywhere.
+        float[] hashes = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, Float.NaN};
+        for (float hash : hashes) {
+            float angle = CanopySlant.driftAngle(hash);
+            float diff = angle - CanopySlant.SLANT_AZIMUTH_RADIANS;
+            assertTrue(Math.abs(diff) <= CanopySlant.MAX_WIND_OFFSET_RADIANS + 0.0001f);
+            // Flakes move opposite the drift vector: dot(-driftDir, slantDir) = -cos(diff) < 0,
+            // so the height along the sheet decreases (falls downhill) for every heading.
+            float drop = CanopySlant.downhillDropPerBlock(angle);
+            assertTrue(drop > 0.0f, "flake must fall downhill for heading " + angle);
+            assertEquals(CanopySlant.SLOPE * (float) Math.cos(diff), drop, 0.0001f);
+        }
+        // The spread is wide: different layers visibly move in different directions.
+        assertEquals(2.0f * CanopySlant.MAX_WIND_OFFSET_RADIANS,
+                CanopySlant.driftAngle(1.0f) - CanopySlant.driftAngle(0.0f), 0.0001f);
+        assertEquals(CanopySlant.SLANT_AZIMUTH_RADIANS,
+                CanopySlant.driftAngle(0.5f), 0.0001f);
+        assertEquals(CanopySlant.SLOPE,
+                CanopySlant.downhillDropPerBlock(CanopySlant.SLANT_AZIMUTH_RADIANS), 0.0001f);
     }
 
     @Test
