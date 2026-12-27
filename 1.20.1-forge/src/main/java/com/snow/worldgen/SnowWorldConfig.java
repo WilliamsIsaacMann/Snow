@@ -26,7 +26,7 @@ public final class SnowWorldConfig {
     private static volatile SnowWorldConfig current = new SnowWorldConfig();
 
     /** Version of the config schema; older files are migrated to the new defaults. */
-    public static final int CURRENT_VERSION = 8;
+    public static final int CURRENT_VERSION = 9;
     public int configVersion = CURRENT_VERSION;
 
     /** Snow layers placed above each generated snow block (default 1 = a single thin layer). */
@@ -46,12 +46,20 @@ public final class SnowWorldConfig {
      * distance square, same area as the previously rendered chunk pool), so accumulation is
      * spread across all loaded chunks instead of clustering in a small bubble. Each successful
      * attempt adds one layer; failed columns (capped/tree/open terrain) are skipped and the
-     * remaining attempts continue. Default 1024 with the intervals below gives 512 / 1024 /
-     * 2048 column updates per second across the whole loaded area for medium / heavy / blizzard
-     * - about 25 / 51 / 102 updates per tick, and each individual column is hit only rarely, so
-     * snow settles gently everywhere instead of stacking towers next to the player.
+     * remaining attempts continue. Default 1024 with the intervals below gives 512 / 1024 column
+     * updates per second across the whole loaded area for medium / heavy - about 25 / 51 updates
+     * per tick - while blizzard uses its own faster {@link #blizzardAccumulationAttemptsPerInterval}.
      */
     public int accumulationAttemptsPerInterval = 1024;
+    /**
+     * Blizzard-only fast accumulation tier: random single-column growth attempts per blizzard
+     * interval. Default 4096 attempts every 10 ticks = 409.6 attempts/tick (8192 column updates
+     * per second across all loaded chunks), 4x the old shared 1024-attempt blizzard rate and
+     * far above medium/heavy snow (512/1024 updates/s). This makes blizzard the fast accumulation
+     * tier above normal snow while still spreading attempts globally (never a near-player bubble)
+     * and adding one layer per successful attempt. Runtime is capped at 1024 attempts/tick.
+     */
+    public int blizzardAccumulationAttemptsPerInterval = 4096;
     /** Medium snow: one accumulation interval = 40 ticks (2 seconds). */
     public int mediumSnowAccumulationIntervalTicks = 40;
     /** Heavy snow: one accumulation interval = 20 ticks (1 second). */
@@ -137,6 +145,17 @@ public final class SnowWorldConfig {
                         loaded.heavySnowAccumulationIntervalTicks = 20;
                         loaded.blizzardAccumulationIntervalTicks = 10;
                     }
+                    if (loaded.configVersion < 9) {
+                        // v8 -> v9: blizzard gets its own fast accumulation tier above normal
+                        // snow: 4096 attempts every 10 ticks (8192 single-layer updates/s across
+                        // all loaded chunks). Medium/heavy keep the gentle 1024-attempt cadence.
+                        loaded.minLayersToGrow = 1;
+                        loaded.accumulationAttemptsPerInterval = 1024;
+                        loaded.mediumSnowAccumulationIntervalTicks = 40;
+                        loaded.heavySnowAccumulationIntervalTicks = 20;
+                        loaded.blizzardAccumulationIntervalTicks = 10;
+                        loaded.blizzardAccumulationAttemptsPerInterval = 4096;
+                    }
                     loaded.configVersion = CURRENT_VERSION;
                     migrated = true;
                     writeFile = true;
@@ -152,23 +171,23 @@ public final class SnowWorldConfig {
                 Files.writeString(file, GSON.toJson(loaded));
             }
             if (migrated) {
-                LOGGER.info("[snow] migrated old world config to version {} (gentle global accumulation: "
-                        + "snow none, medium {} ticks, heavy {} ticks, blizzard {} ticks; attemptsPerInterval={} "
+                LOGGER.info("[snow] migrated old world config to version {} (global accumulation: "
+                        + "snow none, medium {} ticks x{}, heavy {} ticks x{}, fast blizzard {} ticks x{}; "
                         + "spread=ALL_LOADED_CHUNKS minLayers={}; smooth transition {} ticks)",
                         CURRENT_VERSION,
-                        loaded.mediumSnowAccumulationIntervalTicks,
-                        loaded.heavySnowAccumulationIntervalTicks,
-                        loaded.blizzardAccumulationIntervalTicks,
-                        loaded.accumulationAttemptsPerInterval, loaded.minLayersToGrow,
-                        loaded.weatherTransitionTicks);
+                        loaded.mediumSnowAccumulationIntervalTicks, loaded.accumulationAttemptsPerInterval,
+                        loaded.heavySnowAccumulationIntervalTicks, loaded.accumulationAttemptsPerInterval,
+                        loaded.blizzardAccumulationIntervalTicks, loaded.blizzardAccumulationAttemptsPerInterval,
+                        loaded.minLayersToGrow, loaded.weatherTransitionTicks);
             }
             LOGGER.info("[snow] world config loaded: initialLayers={} maxSnowBlocks={} minLayers={} "
-                            + "attemptsPerInterval={} accumulationSpread=ALL_LOADED_CHUNKS "
+                            + "attemptsPerInterval={} blizzardAttemptsPerInterval={} "
+                            + "accumulationSpread=ALL_LOADED_CHUNKS "
                             + "accumulationTicks(medium={} heavy={} blizzard={}) durations(snow={}-{} "
                             + "medium={}-{} heavy={}-{} blizzard={}-{}) transitionTicks={} "
                             + "weatherParticles=NONE",
                     loaded.initialSnowLayers, loaded.maxSnowBlocks, loaded.minLayersToGrow,
-                    loaded.accumulationAttemptsPerInterval,
+                    loaded.accumulationAttemptsPerInterval, loaded.blizzardAccumulationAttemptsPerInterval,
                     loaded.mediumSnowAccumulationIntervalTicks, loaded.heavySnowAccumulationIntervalTicks,
                     loaded.blizzardAccumulationIntervalTicks,
                     loaded.snowMinTicks, loaded.snowMaxTicks,
@@ -189,6 +208,8 @@ public final class SnowWorldConfig {
         this.maxSnowBlocks = clamp(this.maxSnowBlocks, 1, 64);
         this.minLayersToGrow = clamp(this.minLayersToGrow, 1, 8);
         this.accumulationAttemptsPerInterval = clamp(this.accumulationAttemptsPerInterval, 0, 1024);
+        this.blizzardAccumulationAttemptsPerInterval =
+                clamp(this.blizzardAccumulationAttemptsPerInterval, 0, 10240);
         this.mediumSnowAccumulationIntervalTicks = clamp(this.mediumSnowAccumulationIntervalTicks, 1, 12000);
         this.heavySnowAccumulationIntervalTicks = clamp(this.heavySnowAccumulationIntervalTicks, 1, 12000);
         this.blizzardAccumulationIntervalTicks = clamp(this.blizzardAccumulationIntervalTicks, 1, 12000);

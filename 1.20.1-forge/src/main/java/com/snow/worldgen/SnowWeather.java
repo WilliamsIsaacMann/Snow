@@ -21,7 +21,10 @@ import java.util.Locale;
  *   <li>{@link Kind#HEAVY_SNOW} - modified, denser snow render (3x dense weather sheet),
  *       accumulation every 20 ticks.</li>
  *   <li>{@link Kind#BLIZZARD} - denser still (6x weather sheet) with all snow columns and the
- *       layered snow volume flowing in the same direction, accumulation every 10 ticks.</li>
+ *       layered snow volume flowing in the same direction, and its own fast accumulation tier:
+ *       every 10 ticks with {@code blizzardAccumulationAttemptsPerInterval} (default 4096)
+ *       column attempts - one fast tier above normal snow and several times heavier than
+ *       medium/heavy snow.</li>
  * </ul>
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by
@@ -231,9 +234,10 @@ public final class SnowWeather {
             if (!transitionLogged && now >= transitionEndTick) {
                 transitionLogged = true;
                 LOGGER.info("[snow] weather transition complete: {} (speed={}x, density={}, flowCoherence={}, "
-                                + "accumulationEvery={} ticks, weatherParticles=NONE)",
+                                + "accumulationEvery={} ticks, accumulationAttempts={}, weatherParticles=NONE)",
                         current.displayName(), current.speedMultiplier(), current.density(),
-                        current.flowCoherence(), accumulationIntervalTicks(config, current));
+                        current.flowCoherence(), accumulationIntervalTicks(config, current),
+                        accumulationAttemptsPerInterval(config, current));
             }
 
             // Smoothly interpolated accumulation rate (single-column attempts per tick). Plain
@@ -289,9 +293,10 @@ public final class SnowWeather {
         nextSwitchAtTick = now + duration;
         LOGGER.info("[snow] weather -> {} ({}), duration={} ticks, transition={} ticks, speed={}x, "
                         + "density={}, flowCoherence={}, accumulationEvery={} ticks, "
-                        + "weatherParticles=NONE reason={}",
+                        + "accumulationAttempts={}, weatherParticles=NONE reason={}",
                 kind.displayName(), kind.name(), duration, transitionTicks, kind.speedMultiplier(),
-                kind.density(), kind.flowCoherence(), accumulationIntervalTicks(config, kind), reason);
+                kind.density(), kind.flowCoherence(), accumulationIntervalTicks(config, kind),
+                accumulationAttemptsPerInterval(config, kind), reason);
         SnowWeatherNet.broadcast(overworld, kind, transitionTicks);
     }
 
@@ -358,10 +363,23 @@ public final class SnowWeather {
         };
     }
 
+    /**
+     * Column attempts per accumulation interval for a weather kind; 0 for plain snow.
+     * Medium and heavy share {@code accumulationAttemptsPerInterval}; blizzard has its own
+     * dedicated fast-tier count ({@code blizzardAccumulationAttemptsPerInterval}).
+     */
+    public static int accumulationAttemptsPerInterval(SnowWorldConfig config, Kind kind) {
+        return switch (kind) {
+            case SNOW -> 0;
+            case MEDIUM_SNOW, HEAVY_SNOW -> config.accumulationAttemptsPerInterval;
+            case BLIZZARD -> config.blizzardAccumulationAttemptsPerInterval;
+        };
+    }
+
     /** Steady-state column attempts per tick (attempts / interval); 0 for plain snow. */
     public static double accumulationRate(Kind kind, SnowWorldConfig config) {
         int interval = accumulationIntervalTicks(config, kind);
-        int attempts = config.accumulationAttemptsPerInterval;
+        int attempts = accumulationAttemptsPerInterval(config, kind);
         return interval > 0 && attempts > 0 ? attempts / (double) interval : 0.0;
     }
 

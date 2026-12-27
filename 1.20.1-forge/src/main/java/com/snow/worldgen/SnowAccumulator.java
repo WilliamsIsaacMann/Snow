@@ -32,12 +32,13 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li><b>Over time (weather-driven):</b> {@link SnowWeather} drives the accumulation rate
  *       smoothly: plain snow's rate is 0 (and normal vanilla rain/snow in other worlds never
  *       accumulates), medium snow runs a pass every 40 ticks by default, heavy snow every 20
- *       ticks and blizzard every 10 ticks, with the rate easing between weather types during
- *       each weather transition. Attempts (1024 per interval) are paced every tick across ALL
- *       loaded/rendered chunks around the players (server view-distance square, not a
- *       near-player bubble; failed/capped columns are skipped and the rest proceed), so snow
- *       builds gently across the whole loaded area: about 512 / 1024 / 2048 column updates per
- *       second for medium / heavy / blizzard. Every existing snow layer from layer 1 upwards
+ *       ticks, and blizzard has its own fast tier: every 10 ticks with 4096 attempts (4x the
+ *       old shared blizzard count), with the rate easing between weather types during each
+ *       weather transition. Attempts are paced every tick across ALL loaded/rendered chunks
+ *       around the players (server view-distance square, not a near-player bubble;
+ *       failed/capped columns are skipped and the rest proceed), so snow builds across the
+ *       whole loaded area: about 512 / 1024 / 8192 single-layer column updates per second for
+ *       medium / heavy / blizzard. Every existing snow layer from layer 1 upwards
  *       grows (no 3-layer floor), stacking to 8 layers per block and up to 20 snow blocks.</li>
  * </ul>
  */
@@ -208,7 +209,7 @@ public final class SnowAccumulator {
      * builds across the whole loaded area instead of clustering next to the player. A
      * failed/capped/tree-blocked/unloaded-column attempt is skipped and the next attempt
      * continues. {@link SnowWeather} paces the attempts smoothly every tick (about 25 / 51 /
-     * 102 per tick for medium / heavy / blizzard by default) at a smoothly interpolated rate:
+     * 409 per tick for medium / heavy / blizzard by default) at a smoothly interpolated rate:
      * settled plain snow's rate is 0 (never accumulates); transitions ease the attempt count.
      */
     public static void accumulateAttempts(ServerLevel level, int attempts) {
