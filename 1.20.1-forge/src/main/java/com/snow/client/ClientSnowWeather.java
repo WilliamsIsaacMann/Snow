@@ -19,8 +19,9 @@ import org.slf4j.Logger;
  * <p>Visual profiles: snow (speed 1.0, density 1, random flow), medium snow (speed 1.05, density
  * 1, random flow), heavy snow (speed 1.1, density 3 dense sheet, random flow) and blizzard
  * (speed 1.2, density 6 densest sheet, coherence 1 = all ground snow columns flow in the same
- * direction; overhead canopy layers keep independent random drift). Normal worlds are never
- * "managed" and run completely untouched
+ * direction via a phase-continuous coherence integral so transitioning into/out of blizzard
+ * never causes a super-fast slide; overhead canopy layers keep independent random drift).
+ * Normal worlds are never "managed" and run completely untouched
  * vanilla code; a Snow world stays managed for every weather type (including plain snow) so
  * the overhead sky canopy is drawn everywhere in the Snow world.</p>
  *
@@ -116,6 +117,13 @@ public final class ClientSnowWeather {
     // the currently interpolated speed; reset only on logout/discontinuity.
     private static double virtualTicks;
     private static double lastRenderRealTicks = Double.NaN;
+    /**
+     * Integral of interpolated flow coherence over virtual ticks: {@code Q += dVirtualTicks *
+     * coherence}. The snow-column redirects use {@code Q / virtualTicks} so blending to the
+     * common blizzard drift never multiplies a changing coefficient by the absolute tick count
+     * (which caused the super-fast mid-transition slide). See {@code com.snow.core.CoherencePhase}.
+     */
+    private static double coherenceIntegralTicks;
     private static boolean virtualClockLogged;
 
     public static SnowWeather.Kind targetKind() {
@@ -145,6 +153,7 @@ public final class ClientSnowWeather {
         double speed = view == null ? 1.0d : (double) view.speed();
         if (Double.isNaN(lastRenderRealTicks)) {
             virtualTicks = realTicks;
+            coherenceIntegralTicks = 0.0d;
             lastRenderRealTicks = realTicks;
             if (!virtualClockLogged) {
                 virtualClockLogged = true;
@@ -157,6 +166,7 @@ public final class ClientSnowWeather {
         if (delta < 0.0d) {
             // LevelRenderer ticks restarted/new world: reseed instead of jumping backwards.
             virtualTicks = realTicks;
+            coherenceIntegralTicks = 0.0d;
             lastRenderRealTicks = realTicks;
             return virtualTicks;
         }
@@ -164,10 +174,22 @@ public final class ClientSnowWeather {
             // Clamp absurd gaps (loading hitch / debug time jumps) to at most one second of
             // ticks so a hitch cannot fling the snow sheet across the phase.
             double clampedDelta = Math.min(delta, 20.0d);
-            virtualTicks += clampedDelta * speed;
+            double virtualDelta = clampedDelta * speed;
+            virtualTicks += virtualDelta;
+            double coherence = view == null ? 0.0d : (double) view.coherence();
+            coherenceIntegralTicks += virtualDelta * Math.max(0.0d, Math.min(1.0d, coherence));
             lastRenderRealTicks = realTicks;
         }
         return virtualTicks;
+    }
+
+    /**
+     * Integral of interpolated flow coherence over virtual ticks since the client weather
+     * clock was seeded/reset. Used by the snow-column drift redirects to stay phase-continuous
+     * while blending toward the uniform blizzard flow.
+     */
+    public static double coherenceIntegralTicks() {
+        return coherenceIntegralTicks;
     }
 
     private static View viewAt(long nowNanos) {
@@ -242,6 +264,7 @@ public final class ClientSnowWeather {
         targetKind = SnowWeather.Kind.SNOW;
         managed = false;
         virtualTicks = 0.0d;
+        coherenceIntegralTicks = 0.0d;
         lastRenderRealTicks = Double.NaN;
         virtualClockLogged = false;
         if (wasChanged) {

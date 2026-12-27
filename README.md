@@ -174,11 +174,18 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   - **`blizzard`** - **1.2x** speed (only 20% faster than plain snow), densest 6x sheet
     `assets/snow/textures/environment/snow_blizzard.png`, accumulation **every 10 ticks** (1024
     attempts per interval, paced every tick across all loaded chunks), and
-    **flow coherence 1**: both per-column `RandomSource.nextGaussian()` drift calls in vanilla
-    `renderSnowAndRain` are blended towards fixed values so every snow column animates in the
-    same flow direction (downward with the same sideways drift) instead of each column moving
-    its own way. The overhead layered snow volume deliberately keeps its own independent
-    per-layer drift directions even in blizzard, so it never slides as one same-direction sheet.
+    **flow coherence 1**: both per-column `RandomSource.nextGaussian()` drift coefficients in
+    vanilla `renderSnowAndRain` are blended toward fixed values so every snow column animates
+    in the same flow direction (downward with the same sideways drift) instead of each column
+    moving its own way. The blend is **phase-continuous** (`com.snow.core.CoherencePhase`):
+    the redirect uses the integral of coherence over virtual ticks (`Q = integral(c dT)`),
+    returning `original + (uniform - original) * Q / T`. That makes the actual UV equal
+    `base + T*original + (uniform-original)*Q`, whose velocity smoothly lerps from random to
+    uniform. It never computes `T * lerp(original, uniform, c)` directly, which would shift
+    every column by `T * (uniform-original) * c` at world age ~10,000 ticks and cause the
+    super-fast mid-transition snow slide until coherence settled. The overhead layered snow
+    volume deliberately keeps its own independent per-layer drift directions even in blizzard,
+    so it never slides as one same-direction sheet.
   **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
   only draws vertical columns around the player, which end above/below the camera, so looking
   straight up showed empty sky. In every Snow world (all four types, including plain snow) a
@@ -224,7 +231,13 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   (clamped against hitches, frozen while paused), so changing speed only changes the clock's
   slope and never rescales the whole world's tick phase - the old `(ticks + partial) *
   currentSpeed` formula multiplied the absolute tick count by a changing speed and made
-  transitions race absurdly fast/jump phase. Density transitions keep the current base sheet
+  transitions race absurdly fast/jump phase. Flow-coherence transitions are phase-continuous:
+  `ClientSnowWeather` integrates coherence over virtual ticks and the column drift redirects
+  (`CoherencePhase.phaseContinuousGaussian`) divide that integral by the absolute virtual tick
+  count, removing the old `ticks * changing_coherence` UV shift that made snow columns slide
+  super fast through many texture repeats at the start of a transition to blizzard and then
+  abruptly return to normal speed once coherence reached 1 (unit-tested in `CoherencePhaseTest`).
+  Density transitions keep the current base sheet
   **opaque at full alpha** and fade in only the *newly added* flakes as an overlay above it:
   `snow_dense_extra.png` (the 2 shifted copies heavy adds beyond vanilla) over vanilla for
   1x -> 3x, and `snow_blizzard_extra.png` (the 3 shifted copies blizzard adds beyond heavy)

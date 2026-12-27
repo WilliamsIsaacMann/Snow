@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import com.snow.client.ClientSnowWeather;
 import com.snow.client.SnowCanopyRenderer;
+import com.snow.core.CoherencePhase;
 import com.snow.worldgen.SnowWeather;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -30,10 +31,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *       clock advancing at the interpolated speed, 1.05x.</li>
  *   <li>{@link SnowWeather.Kind#HEAVY_SNOW}: 3x dense sheet ({@code snow_dense.png}) at 1.1x.</li>
  *   <li>{@link SnowWeather.Kind#BLIZZARD}: 6x densest sheet ({@code snow_blizzard.png}) at 1.2x
- *       and flow coherence 1: both per-column {@code nextGaussian()} drift calls are blended
- *       towards fixed values so every snow column animates in the same flow direction
- *       (downward with the same sideways drift). The overhead planar canopy keeps independent
- *       per-layer full-circle random drift directions even in blizzard.</li>
+ *       and flow coherence 1: both per-column {@code nextGaussian()} drift coefficients are
+ *       blended toward fixed values so every snow column animates in the same flow direction
+ *       (downward with the same sideways drift). The blend is phase-continuous
+ *       ({@link CoherencePhase}) - the coefficient is adjusted by the coherence integral over
+ *       virtual ticks, never multiplied directly by the absolute tick count - so transitioning
+ *       into or out of blizzard never causes a super-fast UV slide before settling. The
+ *       overhead planar canopy keeps independent per-layer full-circle random drift directions
+ *       even in blizzard.</li>
  * </ul>
  *
  * <p>Transitions are continuous because {@link ClientSnowWeather} interpolates speed, flake
@@ -96,9 +101,13 @@ public abstract class LevelRendererWeatherMixin {
     /** Texture to bind for the active pass after vanilla's snow bind; null keeps vanilla's. */
     @Unique
     private ResourceLocation snow$activeTexture;
-    /** Current frame's interpolated flow coherence (0 = vanilla random flow, 1 = uniform). */
+    /**
+     * Absolute virtual tick count handed to vanilla for this frame ({@code whole + fractional});
+     * the redirects divide the accumulated coherence integral by this exact value to keep the
+     * blend phase-continuous instead of scaling by the changing coherence coefficient.
+     */
     @Unique
-    private float snow$flowCoherence;
+    private float snow$renderTicks;
     @Unique
     private static boolean snow$errorLogged;
 
@@ -127,7 +136,6 @@ public abstract class LevelRendererWeatherMixin {
         float previousAlpha = previousColor[3];
         int savedTicks = this.ticks;
         try {
-            this.snow$flowCoherence = view.coherence();
             // Virtual clock: integrate the real tick delta * current interpolated speed. Never
             // multiply the absolute tick count by a changing speed - that made transitions race
             // and jump phase; only the clock's slope changes during a weather transition now.
@@ -136,6 +144,7 @@ public abstract class LevelRendererWeatherMixin {
             long whole = (long) Math.floor(virtualTicks);
             float fractional = (float) (virtualTicks - (double) whole);
             this.ticks = (int) whole;
+            this.snow$renderTicks = (float) whole + fractional;
 
             float density = view.density();
             // Opaque base sheet + extra-flake overlay fade: the current base sheet is always
@@ -172,7 +181,7 @@ public abstract class LevelRendererWeatherMixin {
             this.ticks = savedTicks;
             this.snow$passDepth = 0;
             this.snow$activeTexture = null;
-            this.snow$flowCoherence = 0.0f;
+            this.snow$renderTicks = 0.0f;
             RenderSystem.setShaderColor(previousRed, previousGreen, previousBlue, previousAlpha);
         }
     }
@@ -228,32 +237,38 @@ public abstract class LevelRendererWeatherMixin {
         }
     }
 
-    /** First per-column gaussian: horizontal (U) drift. Blended uniformly for blizzard. */
+    /**
+     * First per-column gaussian: horizontal (U) drift coefficient. Blizzard blends it uniformly,
+     * but using the coherence integral over virtual ticks so the absolute tick count is never
+     * multiplied by a changing coherence coefficient (the old bug: UV = ticks * lerp(gaussian,
+     * uniform, coherence) shifted by ticks * (uniform - original) * coherence, sliding snow
+     * columns through many texture repeats per frame during the transition and then stopping
+     * abruptly once settled).
+     */
     @Redirect(method = RENDER_WEATHER,
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/util/RandomSource;nextGaussian()D",
                     ordinal = 0))
     private double snow$blizzardHorizontalDrift(RandomSource random) {
         double original = random.nextGaussian();
-        float coherence = this.snow$flowCoherence;
-        if (coherence <= 0.0f) {
-            return original;
-        }
-        return original + (UNIFORM_HORIZONTAL_GAUSSIAN - original) * (double) coherence;
+        return CoherencePhase.phaseContinuousGaussian(original,
+                UNIFORM_HORIZONTAL_GAUSSIAN, (double) this.snow$renderTicks,
+                ClientSnowWeather.coherenceIntegralTicks());
     }
 
-    /** Second per-column gaussian: vertical (V) drift. Blended uniformly downward for blizzard. */
+    /**
+     * Second per-column gaussian: vertical (V) drift coefficient. Same phase-continuous blend
+     * toward the common downward blizzard drift as the horizontal redirect above.
+     */
     @Redirect(method = RENDER_WEATHER,
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/util/RandomSource;nextGaussian()D",
                     ordinal = 1))
     private double snow$blizzardVerticalDrift(RandomSource random) {
         double original = random.nextGaussian();
-        float coherence = this.snow$flowCoherence;
-        if (coherence <= 0.0f) {
-            return original;
-        }
-        return original + (UNIFORM_VERTICAL_GAUSSIAN - original) * (double) coherence;
+        return CoherencePhase.phaseContinuousGaussian(original,
+                UNIFORM_VERTICAL_GAUSSIAN, (double) this.snow$renderTicks,
+                ClientSnowWeather.coherenceIntegralTicks());
     }
 
     @Unique
