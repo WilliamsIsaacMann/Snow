@@ -25,10 +25,12 @@ import java.util.Locale;
  *       (every 10 ticks with {@code blizzardAccumulationAttemptsPerInterval}, default 4096
  *       attempts) and a very dense pure-white whiteout fog. Fog harshness rises from 0 (snow)
  *       through 1/3 (medium) and 2/3 (heavy) to 1 (blizzard); fixed real-world sight distances
- *       at the 1 block = 1 m scale are 320 m (medium), 160 m (heavy) and 48 m (blizzard, haze
- *       from 4 m), with fog color always pure white (RGB 1,1,1) in every weather tier and at
- *       any world time. 48 m is well inside the NWS blizzard criterion of visibility below
- *       1/4 mile (402 m).</li>
+ *       at the 1 block = 1 m scale are 160 m (medium, haze from 48 m), 64 m (heavy, haze from
+ *       12 m) and 16 m (blizzard, haze from 1 m), with fog color always pure white (RGB 1,1,1)
+ *       in every weather tier and at any world time. 16 m is well inside the NWS blizzard
+ *       criterion of visibility below 1/4 mile (402 m). Fog also covers the snow particles:
+ *       canopy flakes and vanilla weather columns fade to transparent into the fog at 80% of
+ *       the fog span (blizzard 1..13 blocks) via {@code WeatherFog.snowflakeVisibility}.</li>
  * </ul>
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by
@@ -98,7 +100,7 @@ public final class SnowWeather {
         /**
          * Fog harshness 0..1 interpolated smoothly in weather transitions: 0 = light snow
          * haze, 1/3 = medium snow, 2/3 = heavy snow, 1 = blizzard whiteout. The client turns
-         * this into near/far fog distances scaled to the current render distance
+         * this into fixed near/far fog distances and the matching snowflake fog fade
          * ({@code com.snow.core.WeatherFog}).
          */
         public float fogHarshness() {

@@ -296,11 +296,12 @@ public final class ClientSnowWeather {
 
     /**
      * Weather fog distances: harsher Snow weather pulls the terrain fog planes toward fixed
-     * real-world sight distances in blocks/meters (plain snow stays vanilla, medium 320 m,
-     * heavy 160 m, blizzard 48 m with haze starting 4 m from the eye), smoothly interpolated
-     * through the same weather transitions as speed/density. Only the overworld of a
-     * Snow-managed world is touched; normal worlds, the menu world, other dimensions and
-     * non-air fog types keep untouched vanilla fog.
+     * real-world sight distances in blocks/meters (plain snow stays vanilla, medium 48..160 m,
+     * heavy 12..64 m, blizzard 1..16 m with haze starting 1 m from the eye), smoothly
+     * interpolated through the same weather transitions as speed/density. The same numbers
+     * drive the snowflake fog fade (canopy alpha reaches zero at 80% of the fog span). Only the
+     * overworld of a Snow-managed world is touched; normal worlds, the menu world, other
+     * dimensions and non-air fog types keep untouched vanilla fog.
      */
     @SubscribeEvent
     public static void onRenderFog(ViewportEvent.RenderFog event) {
@@ -335,9 +336,10 @@ public final class ClientSnowWeather {
             if (Math.abs(harshness - targetKind.fogHarshness()) <= 0.0005f && fogLoggedKind != targetKind) {
                 fogLoggedKind = targetKind;
                 LOGGER.info("[snow] weather fog applied (RenderFog canceled for Forge): weather={} harshness={} "
-                                + "visibility={}m near={} blocks far={} blocks "
+                                + "visibility={}m near={} blocks far={} blocks snowflakeFadeEnd={}m "
                                 + "(vanillaNear={} vanillaFar={}, renderDistanceChunks={})",
                         targetKind.name(), harshness, WeatherFog.visibilityBlocks(harshness), near, far,
+                        WeatherFog.snowflakeFadeEndBlocks(harshness),
                         originalNear, originalFar,
                         Math.max(1, minecraft.options.getEffectiveRenderDistance()));
             }

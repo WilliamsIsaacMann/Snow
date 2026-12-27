@@ -1,10 +1,13 @@
 package com.snow.mixin;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
 import com.snow.client.ClientSnowWeather;
 import com.snow.client.SnowCanopyRenderer;
 import com.snow.core.CoherencePhase;
+import com.snow.core.WeatherFog;
 import com.snow.worldgen.SnowWeather;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -62,7 +65,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * the overhead volume never slides as one same-direction sheet. Every layer is opaque white
  * flakes (not a faint transparent haze). The same active sheet, overlay pass opacity, virtual
  * clock and lightmap apply, and the whole volume is skipped when the player cannot see the
- * sky so it never snows through roofs.
+ * sky so it never snows through roofs. Fog covers the snow: every canopy vertex alpha is faded
+ * by {@code WeatherFog.snowflakeVisibility} for its distance and the current fog harshness, so
+ * flakes dissolve into the dense white fog at distance. Vanilla weather columns get the same
+ * per-vertex fog fade through optional redirects on their {@code vertex}/{@code color} calls
+ * while a controlled Snow pass is running (so columns also fade to transparent into the fog).
  * Normal worlds never enter this path at all (they receive no Snow weather sync and keep
  * untouched vanilla code); a Snow world stays managed for all four types, including plain snow
  * which keeps its original speed, texture and no-accumulation rule while gaining the volume.</p>
@@ -108,6 +115,18 @@ public abstract class LevelRendererWeatherMixin {
      */
     @Unique
     private float snow$renderTicks;
+    /** Camera-relative position of the last vanilla weather vertex (for its fog alpha fade). */
+    @Unique
+    private double snow$vertexX;
+    @Unique
+    private double snow$vertexY;
+    @Unique
+    private double snow$vertexZ;
+    /** Active fog harshness while a controlled Snow weather pass is running. */
+    @Unique
+    private float snow$snowflakeFogHarshness;
+    @Unique
+    private boolean snow$snowflakeFogFade;
     @Unique
     private static boolean snow$errorLogged;
 
@@ -154,26 +173,29 @@ public abstract class LevelRendererWeatherMixin {
             // turn translucent halfway through a transition - it behaves like a vanilla
             // weather-strength ramp, with linear flake density fade and constant base opacity.
             // Tier boundaries are seamless because base+extra at t=1 is exactly the next base.
+            float fogHarshness = view.fogHarshness();
             if (density <= 1.0001f) {
-                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f);
+                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                        fogHarshness, null, 1.0f);
             } else if (density < 3.0f) {
                 float t = (density - 1.0f) / 2.0f;
-                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ, null, 1.0f);
+                this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
+                        fogHarshness, null, 1.0f);
                 if (t > 0.001f) {
                     this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.DENSE_EXTRA_SNOW_TEXTURE, t);
+                            fogHarshness, ClientSnowWeather.DENSE_EXTRA_SNOW_TEXTURE, t);
                 }
             } else if (density < 6.0f) {
                 float t = (density - 3.0f) / 3.0f;
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                        ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
+                        fogHarshness, ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
                 if (t > 0.001f) {
                     this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            ClientSnowWeather.BLIZZARD_EXTRA_SNOW_TEXTURE, t);
+                            fogHarshness, ClientSnowWeather.BLIZZARD_EXTRA_SNOW_TEXTURE, t);
                 }
             } else {
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                        ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, 1.0f);
+                        fogHarshness, ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, 1.0f);
             }
         } catch (Throwable failure) {
             snow$logError("[snow] weather render hook failed - vanilla snow pass may be incomplete", failure);
@@ -188,16 +210,20 @@ public abstract class LevelRendererWeatherMixin {
 
     @Unique
     private void snow$renderPass(LightTexture lightTexture, float partialTicks, double camX,
-                                 double camY, double camZ, ResourceLocation texture, float alpha) {
+                                 double camY, double camZ, float fogHarshness,
+                                 ResourceLocation texture, float alpha) {
         if (alpha <= 0.001f) {
             return;
         }
         this.snow$activeTexture = texture;
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, Math.min(1.0f, alpha));
         this.snow$passDepth++;
+        this.snow$snowflakeFogHarshness = fogHarshness;
+        this.snow$snowflakeFogFade = true;
         try {
             this.renderSnowAndRain(lightTexture, partialTicks, camX, camY, camZ);
         } finally {
+            this.snow$snowflakeFogFade = false;
             this.snow$passDepth--;
         }
 
@@ -207,11 +233,54 @@ public abstract class LevelRendererWeatherMixin {
         try {
             ResourceLocation sheet = texture != null ? texture : ClientSnowWeather.VANILLA_SNOW_TEXTURE;
             double virtualTimeTicks = (double) this.ticks + (double) partialTicks;
-            SnowCanopyRenderer.render(lightTexture, sheet, alpha, virtualTimeTicks,
+            SnowCanopyRenderer.render(lightTexture, sheet, alpha, fogHarshness, virtualTimeTicks,
                     camX, camY, camZ);
         } catch (Throwable failure) {
             snow$logError("[snow] canopy hook failed - columns remain", failure);
         }
+    }
+
+    /**
+     * Records the camera-relative position of each vanilla weather vertex so the color redirect
+     * below can fade it into the fog. Optional (require = 0): if the inherited BufferBuilder
+     * vertex target ever fails to resolve, snow columns simply keep the particle shader's normal
+     * white fog tint without alpha fade and nothing else in the mixin is affected.
+     */
+    @Redirect(method = RENDER_WEATHER, require = 0,
+            at = @At(value = "INVOKE",
+                    target = "Lcom/mojang/blaze3d/vertex/BufferBuilder;vertex(DDD)"
+                            + "Lcom/mojang/blaze3d/vertex/VertexConsumer;"))
+    private VertexConsumer snow$captureSnowVertex(BufferBuilder buffer,
+                                                  double x, double y, double z) {
+        this.snow$vertexX = x;
+        this.snow$vertexY = y;
+        this.snow$vertexZ = z;
+        return buffer.vertex(x, y, z);
+    }
+
+    /**
+     * Multiplies the vanilla weather vertex alpha by the distance fog fade while a controlled
+     * Snow weather pass is running, so distant snow columns dissolve into the white fog exactly
+     * like the layered canopy flakes. Vertices are camera-relative, so their length is the
+     * camera distance the particle fog shader uses.
+     */
+    @Redirect(method = RENDER_WEATHER, require = 0,
+            at = @At(value = "INVOKE",
+                    target = "Lcom/mojang/blaze3d/vertex/VertexConsumer;color(FFFF)"
+                            + "Lcom/mojang/blaze3d/vertex/VertexConsumer;"))
+    private VertexConsumer snow$fadeSnowflakeIntoFog(VertexConsumer consumer,
+                                                     float red, float green, float blue,
+                                                     float alpha) {
+        float fadedAlpha = alpha;
+        if (this.snow$snowflakeFogFade) {
+            double x = this.snow$vertexX;
+            double y = this.snow$vertexY;
+            double z = this.snow$vertexZ;
+            float distance = (float) Math.sqrt(x * x + y * y + z * z);
+            fadedAlpha = alpha * WeatherFog.snowflakeVisibility(distance,
+                    this.snow$snowflakeFogHarshness);
+        }
+        return consumer.color(red, green, blue, fadedAlpha);
     }
 
     /**

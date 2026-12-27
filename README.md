@@ -201,14 +201,23 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   transition as speed and flake density:
   - plain snow: **768..1024 blocks** (light-snow visibility &gt; 1 km, beyond the 32-chunk view,
     so plain snow keeps vanilla fog unchanged);
-  - medium snow: **96..320 blocks** (moderate snow visibility ~320 m);
-  - heavy snow: **32..160 blocks** (heavy snow visibility ~160 m);
-  - blizzard: **4..48 blocks** - haze starts almost at the player and everything is fully
-    whited out by **48 m (~157 ft, ~1/33 mile)**, a severe real-world blizzard whiteout well
+  - medium snow: **48..160 blocks** (moderate snow visibility ~160 m);
+  - heavy snow: **12..64 blocks** (heavy snow visibility ~64 m);
+  - blizzard: **1..16 blocks** - haze starts 1 block from the player and everything is fully
+    whited out by **16 m (~52 ft, ~1/100 mile)**, a severe real-world blizzard whiteout well
     inside the US National Weather Service blizzard criterion (visibility below 1/4 mile /
-    402 m; real whiteouts are commonly near-zero to ~100 m).
+    402 m).
   Fog color is **pure white (RGB 1,1,1) at every weather tier and every time of day** - plain
   snow's vanilla distance fog is white too, not pale blue, and blizzard is a solid white wall.
+  **Fog covers the snow particles too**: `WeatherFog.snowflakeVisibility(distance, harshness)`
+  returns an alpha multiplier (1 on the fog near plane, smoothstepping down to 0 at 80% of the
+  fog span: blizzard 1..13 blocks) and `SnowCanopyRenderer` multiplies every canopy vertex alpha
+  by it, so distant flakes dissolve into the white fog instead of drawing crisp opaque white in
+  front of fogged terrain. Vanilla weather columns get the same per-vertex alpha fade through
+  optional redirects on their `vertex`/`color` calls during a Snow weather pass (and the
+  particle shader also applies the same `FogStart`/`FogEnd`/`FogColor` white fog), so columns
+  disappear into the fog too; the canopy mesh radius is capped to the fade end (blizzard 13 m).
+  The applied log now includes `snowflakeFadeEnd=...m`.
   `onRenderFog` MUST call `event.setCanceled(true)` after changing the planes: in Forge 1.20.1
   `ViewportEvent.RenderFog` is `@Cancelable` and `ForgeHooksClient.onFogRender` only copies the
   modified near/far distances into `RenderSystem.setShaderFogStart/End` when `post(event)`

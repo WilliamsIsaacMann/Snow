@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import com.snow.core.CanopyDrift;
+import com.snow.core.WeatherFog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
@@ -49,6 +50,14 @@ import org.slf4j.Logger;
  * Every layer receives the same integrated virtual clock, active snow sheet,
  * overlay opacity and lightmap as the vanilla columns, and is skipped when
  * {@code level.canSeeSky(eye)} is false so it never snows through a roof or cave ceiling.</p>
+ *
+ * <p>Fog covers the snowflakes: every vertex alpha is multiplied by
+ * {@link WeatherFog#snowflakeVisibility(float, float)} for its camera distance and the current
+ * weather fog harshness, and the mesh radius is capped to the fog fade end. Near flakes stay
+ * fully opaque; as distance increases they fade along the fog shader's smoothstep curve to zero
+ * at 80% of the fog span (blizzard 1..13 blocks), so the white fog swallows the snow instead of
+ * leaving crisp white flakes in front of it. Plain snow (fog 768..1024) still spans the whole
+ * render-distance radius because its fade end is beyond the normal view.</p>
  */
 public final class SnowCanopyRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -65,17 +74,20 @@ public final class SnowCanopyRenderer {
     private static final float U_SCALE = CanopyDrift.U_SCALE;
     private static final float V_SCALE = CanopyDrift.V_SCALE;
     /**
-     * Opaque white flakes (full layer alpha): the snow sheet has binary white/transparent
-     * pixels, so alpha 1 makes every flake pure opaque white like the vanilla snow renderer
-     * rather than a gray semi-transparent haze. Only the outer horizon ring uses ring alpha
-     * fades in RING_ALPHAS.
+     * Opaque white flakes (full layer alpha) near the camera: the snow sheet has binary
+     * white/transparent pixels, so alpha 1 makes every near flake pure opaque white like the
+     * vanilla snow renderer rather than a gray semi-transparent haze. Distance fog fades the
+     * vertex alpha to 0 (see {@link WeatherFog#snowflakeVisibility}) and the original horizon
+     * fade still applies when not superseded by fog.
      */
     private static final float LAYER_OPACITY = 1.0f;
 
-    // Radial mesh from the camera's X/Z center to the render-distance horizon. The outer 20%
-    // (0.80R -> R) fades out so the circular coverage boundary is invisible in the sky/air.
+    // Radial mesh from the camera's X/Z center out to the effective snow radius. The outer 20%
+    // of the original render-distance radius (0.80R -> R) fades out so the circular coverage
+    // boundary is invisible in the sky/air when it is visible past the fog fade.
     private static final float[] RING_FACTORS = {0.0f, 0.05f, 0.15f, 0.35f, 0.60f, 0.80f, 1.0f};
-    private static final float[] RING_ALPHAS = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.60f, 0.0f};
+    private static final float HORIZON_FADE_START = 0.80f;
+    private static final float HORIZON_ALPHA_AT_START = 0.60f;
 
     private static final float[] COS = new float[SEGMENTS + 1];
     private static final float[] SIN = new float[SEGMENTS + 1];
@@ -97,13 +109,14 @@ public final class SnowCanopyRenderer {
      * @param lightTexture     vanilla lightmap wrapper (re-enabled around the canopy draw)
      * @param texture          active snow sheet (vanilla, dense or blizzard)
      * @param passAlpha        overlay pass opacity (1.0 for the opaque base sheet / settled, t for added flakes)
+     * @param fogHarshness      interpolated weather fog harshness 0..1 used for the snowflake fog fade
      * @param virtualTimeTicks integrated virtual weather clock (includes interpolated speed)
      * @param camX             camera world X
      * @param camY             camera world Y (eye position)
      * @param camZ             camera world Z
      */
     public static void render(LightTexture lightTexture, ResourceLocation texture, float passAlpha,
-                              double virtualTimeTicks,
+                              float fogHarshness, double virtualTimeTicks,
                               double camX, double camY, double camZ) {
         if (texture == null || passAlpha <= 0.001f) {
             return;
@@ -128,17 +141,24 @@ public final class SnowCanopyRenderer {
             int renderDistanceChunks = Math.max(1, minecraft.options.getEffectiveRenderDistance());
             float radius = Math.max(128.0f,
                     Math.min(1024.0f, (float) renderDistanceChunks * 16.0f * 1.5f));
+            // Fog covers the snow: no flake is drawn beyond the distance where fog has fully
+            // swallowed it (80% of the fog span; blizzard 13 blocks). Plain snow's fade end is
+            // beyond the normal view, so its canopy still spans the full render radius.
+            float snowRadius = Math.min(radius, WeatherFog.snowflakeFadeEndBlocks(fogHarshness));
             int baseBlockY = (int) Math.floor(camY);
 
             if (!activationLogged) {
                 activationLogged = true;
                 LOGGER.info("[snow] layered world snow-sheet volume active: blockLayers={} offsets=[{}..{}] "
-                                + "eyeClearance={} radius={} (renderDistanceChunks={}) segments={} sheet={} "
-                                + "planarWorldUV=true opaqueWhiteFlakes=true perLayerRandomDrift=true "
-                                + "vanillaSnowSpeed=true windBlocksPerTick={} canSeeSkyGate=true",
+                                + "eyeClearance={} radius={} snowflakeRadius={} (renderDistanceChunks={}) "
+                                + "segments={} sheet={} planarWorldUV=true opaqueWhiteFlakes=true "
+                                + "perLayerRandomDrift=true vanillaSnowSpeed=true windBlocksPerTick={} "
+                                + "canSeeSkyGate=true fogCover=vertex-alpha fadeFraction={} fadeEnd={}m "
+                                + "at harshness={}",
                         MAX_BLOCK_OFFSET - MIN_BLOCK_OFFSET + 1, MIN_BLOCK_OFFSET, MAX_BLOCK_OFFSET,
-                        MIN_EYE_CLEARANCE, radius, renderDistanceChunks, SEGMENTS, texture,
-                        CanopyDrift.BLOCKS_PER_TICK);
+                        MIN_EYE_CLEARANCE, radius, snowRadius, renderDistanceChunks, SEGMENTS,
+                        texture, CanopyDrift.BLOCKS_PER_TICK, WeatherFog.SNOWFLAKE_FADE_FRACTION,
+                        WeatherFog.snowflakeFadeEndBlocks(fogHarshness), fogHarshness);
             }
 
             float[] previousColor = RenderSystem.getShaderColor();
@@ -167,12 +187,14 @@ public final class SnowCanopyRenderer {
                 // Above-eye layers: highest (farthest when looking up) first down to nearest.
                 for (int offset = MAX_BLOCK_OFFSET; offset >= MIN_BLOCK_OFFSET; offset--) {
                     emitWorldLayerIfVisible(buffer, baseBlockY + offset, camX, camY, camZ,
-                            radius, virtualTimeTicks, lightBlock, lightSky, true);
+                            radius, snowRadius, fogHarshness, virtualTimeTicks, lightBlock,
+                            lightSky, true);
                 }
                 // Below-eye layers: lowest (farthest when looking down) first up to nearest.
                 for (int offset = MIN_BLOCK_OFFSET; offset <= MAX_BLOCK_OFFSET; offset++) {
                     emitWorldLayerIfVisible(buffer, baseBlockY + offset, camX, camY, camZ,
-                            radius, virtualTimeTicks, lightBlock, lightSky, false);
+                            radius, snowRadius, fogHarshness, virtualTimeTicks, lightBlock,
+                            lightSky, false);
                 }
                 BufferUploader.drawWithShader(buffer.end());
             } finally {
@@ -192,7 +214,8 @@ public final class SnowCanopyRenderer {
 
     private static void emitWorldLayerIfVisible(BufferBuilder buffer, int layerBlockY,
                                                 double camX, double camY, double camZ,
-                                                float radius, double virtualTimeTicks,
+                                                float radius, float snowRadius, float fogHarshness,
+                                                double virtualTimeTicks,
                                                 int lightBlock, int lightSky,
                                                 boolean above) {
         // Block layers sit at blockY + 0.5 so no sheet is coplanar with a block top face.
@@ -204,13 +227,13 @@ public final class SnowCanopyRenderer {
         } else if (relativeY > -MIN_EYE_CLEARANCE) {
             return;
         }
-        emitLayer(buffer, layerBlockY, relativeY, camX, camZ, radius,
+        emitLayer(buffer, layerBlockY, relativeY, camX, camZ, radius, snowRadius, fogHarshness,
                 virtualTimeTicks, lightBlock, lightSky);
     }
 
     private static void emitLayer(BufferBuilder buffer, int layerBlockY, float relativeY,
-                                  double camX, double camZ, float radius,
-                                  double virtualTimeTicks,
+                                  double camX, double camZ, float radius, float snowRadius,
+                                  float fogHarshness, double virtualTimeTicks,
                                   int lightBlock, int lightSky) {
         // Stable per-world-block-layer variation: texture phase and a full-circle random drift
         // direction. Speed is now identical on every layer - the exact vanilla snow vertical
@@ -229,10 +252,23 @@ public final class SnowCanopyRenderer {
         float vBase = frac(camZ * (double) V_SCALE + (double) vOffset
                 + driftZ * (double) V_SCALE);
         for (int ring = 0; ring + 1 < RING_FACTORS.length; ring++) {
-            float innerRadius = radius * RING_FACTORS[ring];
-            float outerRadius = radius * RING_FACTORS[ring + 1];
-            float innerAlpha = RING_ALPHAS[ring] * LAYER_OPACITY;
-            float outerAlpha = RING_ALPHAS[ring + 1] * LAYER_OPACITY;
+            float innerRadius = snowRadius * RING_FACTORS[ring];
+            float outerRadius = snowRadius * RING_FACTORS[ring + 1];
+            // Fog covers the snow: multiply ring alpha by the snowflake distance fade at this
+            // ring's actual camera distance (horizontal radius + layer height offset). The
+            // original horizon fade is evaluated against the full render-distance radius so it
+            // only shapes the outer circle when it lies inside the fog fade end.
+            float innerDistance = (float) Math.sqrt((double) innerRadius * (double) innerRadius
+                    + (double) relativeY * (double) relativeY);
+            float outerDistance = (float) Math.sqrt((double) outerRadius * (double) outerRadius
+                    + (double) relativeY * (double) relativeY);
+            float innerAlpha = horizonAlpha(innerRadius / radius) * LAYER_OPACITY
+                    * WeatherFog.snowflakeVisibility(innerDistance, fogHarshness);
+            float outerAlpha = horizonAlpha(outerRadius / radius) * LAYER_OPACITY
+                    * WeatherFog.snowflakeVisibility(outerDistance, fogHarshness);
+            if (innerAlpha <= 0.0001f && outerAlpha <= 0.0001f) {
+                continue;
+            }
 
             for (int segment = 0; segment < SEGMENTS; segment++) {
                 // Local camera-relative world X/Z on this horizontal sheet; the current
@@ -268,6 +304,17 @@ public final class SnowCanopyRenderer {
                         .color(1.0f, 1.0f, 1.0f, outerAlpha).uv2(lightBlock, lightSky).endVertex();
             }
         }
+    }
+
+    /** Original circular-mesh horizon fade at {@code factor} of the full render radius. */
+    private static float horizonAlpha(float factor) {
+        if (factor <= HORIZON_FADE_START) {
+            return 1.0f;
+        }
+        if (factor >= 1.0f) {
+            return 0.0f;
+        }
+        return HORIZON_ALPHA_AT_START * (1.0f - factor) / (1.0f - HORIZON_FADE_START);
     }
 
     private static float frac(double value) {
