@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
+import com.snow.core.CanopyDrift;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
@@ -38,10 +39,14 @@ import org.slf4j.Logger;
  * Every layer is drawn as opaque pure-white flakes (layer opacity 1.0, only the far horizon
  * bands alpha-fade to hide the outer circle), matching the opaque white snow texture of
  * vanilla's snow renderer instead of a dim translucent gray sheet. Per-layer hashed phase
- * offsets, speeds and drift directions cover the full circle independently, like vanilla's
- * per-column snowfall drift variation, so the whole overhead volume never slides as one sheet
- * in a single direction (even in blizzard, where the ground snow columns keep their requested
- * common flow). Every layer receives the same integrated virtual clock, active snow sheet,
+ * offsets and full-circle random drift directions vary independently, like vanilla's per-column
+ * snowfall drift variation, so the whole overhead volume never slides as one sheet in a single
+ * direction (even in blizzard, where the ground snow columns keep their requested common flow).
+ * Every layer moves at the exact speed of vanilla's vertical snow scroll: 1/512 texture-V UV per
+ * tick on the vanilla sheet, which maps to {@link CanopyDrift#BLOCKS_PER_TICK} (1/128 blocks/tick)
+ * on the canopy's planar world UVs, giving 0.5 texture pixels/tick on both horizontal axes - no
+ * slow layers (the previous 0.6..1.4x speed variation around 0.0065 blocks/tick was too slow).
+ * Every layer receives the same integrated virtual clock, active snow sheet,
  * overlay opacity and lightmap as the vanilla columns, and is skipped when
  * {@code level.canSeeSky(eye)} is false so it never snows through a roof or cave ceiling.</p>
  */
@@ -57,10 +62,8 @@ public final class SnowCanopyRenderer {
     private static final float MIN_EYE_CLEARANCE = 0.60f;
 
     /** Vanilla sheet world mapping: 64x256 texture with square 3x3-pixel flakes. */
-    private static final float U_SCALE = 1.0f;
-    private static final float V_SCALE = 0.25f;
-    /** Base horizontal drift in world blocks per virtual tick (per-layer hashed 0.6..1.4x). */
-    private static final float BASE_WIND_BLOCKS_PER_TICK = 0.0065f;
+    private static final float U_SCALE = CanopyDrift.U_SCALE;
+    private static final float V_SCALE = CanopyDrift.V_SCALE;
     /**
      * Opaque white flakes (full layer alpha): the snow sheet has binary white/transparent
      * pixels, so alpha 1 makes every flake pure opaque white like the vanilla snow renderer
@@ -132,9 +135,10 @@ public final class SnowCanopyRenderer {
                 LOGGER.info("[snow] layered world snow-sheet volume active: blockLayers={} offsets=[{}..{}] "
                                 + "eyeClearance={} radius={} (renderDistanceChunks={}) segments={} sheet={} "
                                 + "planarWorldUV=true opaqueWhiteFlakes=true perLayerRandomDrift=true "
-                                + "canSeeSkyGate=true",
+                                + "vanillaSnowSpeed=true windBlocksPerTick={} canSeeSkyGate=true",
                         MAX_BLOCK_OFFSET - MIN_BLOCK_OFFSET + 1, MIN_BLOCK_OFFSET, MAX_BLOCK_OFFSET,
-                        MIN_EYE_CLEARANCE, radius, renderDistanceChunks, SEGMENTS, texture);
+                        MIN_EYE_CLEARANCE, radius, renderDistanceChunks, SEGMENTS, texture,
+                        CanopyDrift.BLOCKS_PER_TICK);
             }
 
             float[] previousColor = RenderSystem.getShaderColor();
@@ -208,15 +212,14 @@ public final class SnowCanopyRenderer {
                                   double camX, double camZ, float radius,
                                   double virtualTimeTicks,
                                   int lightBlock, int lightSky) {
-        // Stable per-world-block-layer variation: texture phase, drift speed and a full-circle
-        // random drift direction. Vanilla snow gives every column its own random drift; doing
-        // the same per layer keeps the overhead volume from sliding as one same-direction sheet.
+        // Stable per-world-block-layer variation: texture phase and a full-circle random drift
+        // direction. Speed is now identical on every layer - the exact vanilla snow vertical
+        // scroll speed (1/128 blocks/tick -> 0.5 texture pixels/tick on both planar axes) - so
+        // the overhead animation matches vanilla snow instead of some layers crawling at 0.6x.
         float uOffset = hash01(layerBlockY, 1);
         float vOffset = hash01(layerBlockY, 2);
-        float windFactor = 0.60f + 0.80f * hash01(layerBlockY, 3);
         double windAngle = TWO_PI * (double) hash01(layerBlockY, 4);
-        double windBlocks = virtualTimeTicks
-                * (double) (BASE_WIND_BLOCKS_PER_TICK * windFactor);
+        double windBlocks = CanopyDrift.windBlocks(virtualTimeTicks);
         double driftX = windBlocks * Math.cos(windAngle);
         double driftZ = windBlocks * Math.sin(windAngle);
         // Planar UVs anchored to the world block grid (phase modulo one texture tile for

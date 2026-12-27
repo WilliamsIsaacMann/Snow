@@ -217,11 +217,17 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   corners) and only alpha-fades over the outermost 20% near the horizon, so there is no
   circle/disc edge overhead. UVs map directly to world block X/Z (`U = worldX`,
   `V = worldZ * 0.25`, vanilla `64x256` 4:1 aspect) so every block layer shows the real
-  square 3x3-pixel flake sheet on the world grid, with no polar warp/center hole. Per-layer
-  hashed phase offsets, speeds (0.6-1.4x of 0.0065 blocks/tick) and a **full-circle random
-  drift direction per layer** reproduce vanilla's per-column random snowfall drift variation
-  rather than one shared wind direction, so the overhead volume never reads as a single sheet
-  sliding the same way (even in blizzard); layers never form vertical repeated columns.
+  square 3x3-pixel flake sheet on the world grid, with no polar warp/center hole. Every layer
+  moves at the **exact speed of vanilla's vertical snow animation**: vanilla scrolls the sheet
+  1/512 texture-V UV per tick (= 4/512 = 1/128 blocks/tick with V = 0.25 UV/block), and the
+  canopy's planar U/V mapping is 64 px per block on both axes, so 1/128 blocks/tick = the same
+  0.5 texture pixels/tick as vanilla snow (unit-tested in `CanopyDriftTest`). The previous
+  0.6-1.4x speed variation around 0.0065 blocks/tick made several overhead layers visibly too
+  slow; speed is now constant across all layers. Per-layer hashed phase offsets and a
+  **full-circle random drift direction per layer** reproduce vanilla's per-column random
+  snowfall drift variation rather than one shared wind direction, so the overhead volume never
+  reads as a single sheet sliding the same way (even in blizzard); layers never form vertical
+  repeated columns.
   Every layer is **opaque pure-white flakes (layer opacity 1.0)** using the exact binary
   white/transparent flake texture of vanilla `snow.png`, not a faint transparent haze - only
   the outermost horizon mesh ring alpha-fades to hide the circle edge. The volume uses the
