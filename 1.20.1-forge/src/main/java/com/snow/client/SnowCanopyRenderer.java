@@ -141,7 +141,7 @@ public final class SnowCanopyRenderer {
             float radius = Math.max(128.0f,
                     Math.min(1024.0f, (float) renderDistanceChunks * 16.0f * 1.5f));
             // Fog covers the snow: no flake is drawn beyond the distance where fog has fully
-            // swallowed it (80% of the fog span; blizzard 13 blocks). Plain snow's fade end is
+            // swallowed it (80% of the fog span; blizzard 19.6 blocks). Plain snow's fade end is
             // beyond the normal view, so its canopy still spans the full render radius.
             float snowRadius = Math.min(radius, WeatherFog.snowflakeFadeEndBlocks(fogHarshness));
             int baseBlockY = (int) Math.floor(camY);
