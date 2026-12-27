@@ -28,9 +28,11 @@ import java.util.Locale;
  *       at the 1 block = 1 m scale are 160 m (medium, haze from 48 m), 64 m (heavy, haze from
  *       12 m) and 16 m (blizzard, haze from 1 m), with fog color always pure white (RGB 1,1,1)
  *       in every weather tier and at any world time. 16 m is well inside the NWS blizzard
- *       criterion of visibility below 1/4 mile (402 m). Fog also covers the snow particles:
- *       canopy flakes and vanilla weather columns fade to transparent into the fog at 80% of
- *       the fog span (blizzard 1..13 blocks) via {@code WeatherFog.snowflakeVisibility}.</li>
+ *       criterion of visibility below 1/4 mile (402 m). The client also draws a custom
+ *       camera-centered 3D white fog shell volume around the player (ground, horizon and sky)
+ *       and fog covers the snow particles: canopy flakes and vanilla weather columns fade to
+ *       transparent into the fog at 80% of the fog span (blizzard 1..13 blocks) via
+ *       {@code WeatherFog.snowflakeVisibility}.</li>
  * </ul>
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by

@@ -9,6 +9,7 @@
     "ButtonSoundMixin",
     "CreateWorldScreenMixin",
     "LevelRendererCloudsMixin",
+    "LevelRendererFogVolumeMixin",
     "LevelRendererWeatherMixin",
     "MinecraftWorldLoadMixin",
     "MusicManagerMixin",

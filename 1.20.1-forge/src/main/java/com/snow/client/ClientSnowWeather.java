@@ -1,5 +1,6 @@
 package com.snow.client;
 
+import com.mojang.blaze3d.shaders.FogShape;
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
 import com.snow.core.WeatherFog;
@@ -142,6 +143,13 @@ public final class ClientSnowWeather {
     private static boolean fogErrorLogged;
     private static SnowWeather.Kind fogLoggedKind;
     private static boolean fogColorLogged;
+    /**
+     * Effective terrain fog planes applied this frame by the RenderFog hook (after min with the
+     * vanilla/render-distance planes). The 3D volume fog shells use the same range so the
+     * depth-tested white shells line up with the fog shader. NaN until the first fog hook.
+     */
+    private static volatile float appliedFogNear = Float.NaN;
+    private static volatile float appliedFogFar = Float.NaN;
 
     public static SnowWeather.Kind targetKind() {
         return targetKind;
@@ -155,6 +163,19 @@ public final class ClientSnowWeather {
     /** Current interpolated visual parameters for this frame. */
     public static View view() {
         return viewAt(System.nanoTime());
+    }
+
+    /**
+     * Fog range for the 3D volumetric fog shells: the effective near/far planes stored by the
+     * last RenderFog hook when valid, otherwise the fixed WeatherFog range for the harshness.
+     */
+    public static WeatherFog.Range volumeFogRange(float harshness) {
+        float near = appliedFogNear;
+        float far = appliedFogFar;
+        if (Float.isFinite(near) && Float.isFinite(far) && far > near) {
+            return new WeatherFog.Range(near, far);
+        }
+        return WeatherFog.range(harshness);
     }
 
     /**
@@ -288,6 +309,8 @@ public final class ClientSnowWeather {
         fogErrorLogged = false;
         fogLoggedKind = null;
         fogColorLogged = false;
+        appliedFogNear = Float.NaN;
+        appliedFogFar = Float.NaN;
         if (wasChanged) {
             LOGGER.info("[snow] client weather reset to snow (previous target={}, wasManaged={}) reason={}",
                     previousTarget.name(), wasManaged, reason);
@@ -299,9 +322,12 @@ public final class ClientSnowWeather {
      * real-world sight distances in blocks/meters (plain snow stays vanilla, medium 48..160 m,
      * heavy 12..64 m, blizzard 1..16 m with haze starting 1 m from the eye), smoothly
      * interpolated through the same weather transitions as speed/density. The same numbers
-     * drive the snowflake fog fade (canopy alpha reaches zero at 80% of the fog span). Only the
-     * overworld of a Snow-managed world is touched; normal worlds, the menu world, other
-     * dimensions and non-air fog types keep untouched vanilla fog.
+     * drive the snowflake fog fade (canopy alpha reaches zero at 80% of the fog span) and the
+     * depth-tested 3D volumetric white fog shells around the player (SnowFogVolumeRenderer),
+     * which cover ground, sky and everything else in all directions. The event uses spherical
+     * fog shape for consistent 3D distances. Only the overworld of a Snow-managed world is
+     * touched; normal worlds, the menu world, other dimensions and non-air fog types keep
+     * untouched vanilla fog.
      */
     @SubscribeEvent
     public static void onRenderFog(ViewportEvent.RenderFog event) {
@@ -327,6 +353,11 @@ public final class ClientSnowWeather {
             }
             event.setNearPlaneDistance(Math.max(0.0f, near));
             event.setFarPlaneDistance(far);
+            // Spherical (true 3D radial) fog distances instead of vanilla's cylinder shape, so
+            // terrain/entities fade equally in every direction and match the 3D fog shell volume.
+            event.setFogShape(FogShape.SPHERE);
+            appliedFogNear = Math.max(0.0f, near);
+            appliedFogFar = far;
             // CRITICAL Forge 1.20.1 quirk: ViewportEvent.RenderFog is @Cancelable and
             // ForgeHooksClient.onFogRender only copies the modified event distances into
             // RenderSystem.setShaderFogStart/End when post(event) returns true - i.e. when the
@@ -336,7 +367,7 @@ public final class ClientSnowWeather {
             if (Math.abs(harshness - targetKind.fogHarshness()) <= 0.0005f && fogLoggedKind != targetKind) {
                 fogLoggedKind = targetKind;
                 LOGGER.info("[snow] weather fog applied (RenderFog canceled for Forge): weather={} harshness={} "
-                                + "visibility={}m near={} blocks far={} blocks snowflakeFadeEnd={}m "
+                                + "visibility={}m near={} blocks far={} blocks shape=SPHERE snowflakeFadeEnd={}m "
                                 + "(vanillaNear={} vanillaFar={}, renderDistanceChunks={})",
                         targetKind.name(), harshness, WeatherFog.visibilityBlocks(harshness), near, far,
                         WeatherFog.snowflakeFadeEndBlocks(harshness),

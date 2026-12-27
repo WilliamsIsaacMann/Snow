@@ -218,6 +218,27 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   particle shader also applies the same `FogStart`/`FogEnd`/`FogColor` white fog), so columns
   disappear into the fog too; the canopy mesh radius is capped to the fade end (blizzard 13 m).
   The applied log now includes `snowflakeFadeEnd=...m`.
+  **Custom 3D volumetric fog all around the player** (`SnowFogVolumeRenderer` +
+  `com.snow.core.VolumeFog` + new `LevelRendererFogVolumeMixin`): vanilla distance fog only
+  fades terrain/particle fragments and never fills the air or sky around the camera, which still
+  read as vanilla fog in a white snow biome. At the tail of `LevelRenderer.renderLevel` (after
+  terrain, entities, translucent blocks, particles and weather; before the first-person hand
+  and HUD) the mod now draws a stack of **32 concentric translucent white sphere shells**
+  around the camera with depth testing against the rendered scene and depth writes off. Pixels
+  whose scene depth is farther than a shell get that shell's white haze; the outermost shell is
+  fully opaque at the effective fog far plane, forming a solid white 3D dome in every direction
+  - ground, horizon, sky, falling snow and other particles. Shell radii are evenly spaced from
+  the effective fog near to far planes and `VolumeFog.shellAlphas` picks each alpha from the
+  smoothstep transmittance curve, so the accumulated opacity matches `WeatherFog` exactly
+  (blizzard 1..16 blocks -> 32 whiteout shells, medium 48..160, heavy 12..64). The volume
+  strength is 0 in plain snow and ramps smoothly to 1 by half-way to medium snow, so plain snow
+  keeps its accepted vanilla-like look and SNOW<->MEDIUM transitions fade the whiteout in/out
+  smoothly; terrain fog shape is also set to spherical (`FogShape.SPHERE`) to match. All shells
+  go into one `position_color` buffer/draw call (~49k vertices, 1.4 MB) and GL/modelview state
+  is restored in a finally block. Normal worlds, the menu world, other dimensions, underwater
+  cameras (non-air fog) and the HUD/hand are untouched. Logs: `3D volume fog shells active:
+  shells=32 near=...m far=...m strength=... shape=SPHERE depthTested=true covers=ground+horizon+sky+weather+entities`
+  and `3D volume fog settled: weather=BLIZZARD ... outerShellAlpha=1.0 sphereFogShape=true`.
   `onRenderFog` MUST call `event.setCanceled(true)` after changing the planes: in Forge 1.20.1
   `ViewportEvent.RenderFog` is `@Cancelable` and `ForgeHooksClient.onFogRender` only copies the
   modified near/far distances into `RenderSystem.setShaderFogStart/End` when `post(event)`

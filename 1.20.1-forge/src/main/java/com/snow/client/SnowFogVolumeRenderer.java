@@ -1,0 +1,214 @@
+package com.snow.client;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.logging.LogUtils;
+import com.snow.core.VolumeFog;
+import com.snow.core.WeatherFog;
+import com.snow.worldgen.SnowWeather;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.FogType;
+import org.slf4j.Logger;
+
+/**
+ * Custom camera-centered <b>3D volumetric weather fog</b> for Snow worlds.
+ *
+ * <p>Vanilla fog planes only blend terrain/particle fragments toward fog color by distance and
+ * never fill the air or sky around the player. This renderer draws a stack of concentric white
+ * sphere shells around the camera after the whole world (terrain, entities, weather, particles)
+ * has been rendered, with depth testing enabled against the scene depth buffer and depth writes
+ * off:</p>
+ *
+ * <ul>
+ *   <li>For each pixel, shells whose radius is closer than the visible scene surface pass the
+ *       depth test and blend white haze over it; shells behind the visible surface are occluded.
+ *       The accumulated opacity therefore grows with true 3D camera distance in every direction
+ *       (ground, horizon, sky, walls, falling snow and other particles).</li>
+ *   <li>The outermost shell has alpha 1 at full weather strength, forming a solid white 3D dome
+ *       at the effective visibility distance around the player.</li>
+ *   <li>Near flakes/terrain stay visible and haze builds smoothly toward the whiteout; plain
+ *       snow (harshness 0) draws no volume shells, so its accepted vanilla-like look is kept.</li>
+ *   <li>All shells are emitted into one position_color buffer in a single draw call (32 shells
+ *       x 12 rings x 32 segments), and every GL/modelview state is restored in a finally block.</li>
+ * </ul>
+ *
+ * <p>The fog color is always pure white in Snow worlds. Normal worlds, the menu world, other
+ * dimensions and underwater views never draw this volume.</p>
+ */
+public final class SnowFogVolumeRenderer {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final int RINGS = 12;
+    private static final int SEGMENTS = 32;
+    private static final int GRID_WIDTH = SEGMENTS + 1;
+    private static final float[] UNIT_X;
+    private static final float[] UNIT_Y;
+    private static final float[] UNIT_Z;
+
+    static {
+        int gridSize = (RINGS + 1) * GRID_WIDTH;
+        UNIT_X = new float[gridSize];
+        UNIT_Y = new float[gridSize];
+        UNIT_Z = new float[gridSize];
+        for (int ring = 0; ring <= RINGS; ring++) {
+            double theta = -Math.PI / 2.0d + Math.PI * (double) ring / (double) RINGS;
+            float y = (float) Math.sin(theta);
+            float horizontal = (float) Math.cos(theta);
+            for (int segment = 0; segment <= SEGMENTS; segment++) {
+                double phi = 2.0d * Math.PI * (double) segment / (double) SEGMENTS;
+                int index = ring * GRID_WIDTH + segment;
+                UNIT_X[index] = horizontal * (float) Math.cos(phi);
+                UNIT_Y[index] = y;
+                UNIT_Z[index] = horizontal * (float) Math.sin(phi);
+            }
+        }
+    }
+
+    private static boolean activationLogged;
+    private static SnowWeather.Kind settledLoggedKind;
+    private static boolean errorLogged;
+
+    /**
+     * Draws the 3D fog shell volume for the current frame. Called at the tail of
+     * {@code LevelRenderer.renderLevel}, after all world geometry and weather, before the hand
+     * and HUD are rendered. Must be called on the render thread.
+     */
+    public static void render(Camera camera, float partialTick) {
+        try {
+            if (camera == null || !ClientSnowWeather.isManaged()) {
+                return;
+            }
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft == null || minecraft.level == null) {
+                return;
+            }
+            ClientLevel level = minecraft.level;
+            if (!Level.OVERWORLD.equals(level.dimension())
+                    || camera.getFluidInCamera() != FogType.NONE) {
+                return; // other dimensions and underwater fog stay untouched
+            }
+            float harshness = ClientSnowWeather.view().fogHarshness();
+            float strength = VolumeFog.strength(harshness);
+            if (strength <= 0.001f) {
+                return; // plain snow keeps its accepted vanilla-like distance fog
+            }
+            WeatherFog.Range range = ClientSnowWeather.volumeFogRange(harshness);
+            float near = Math.max(0.0f, range.nearBlocks());
+            float far = range.farBlocks();
+            if (!Float.isFinite(near) || !Float.isFinite(far) || far <= near + 0.25f) {
+                return;
+            }
+
+            float[] alphas = VolumeFog.shellAlphas(near, far, strength);
+            logIfNeeded(harshness, strength, near, far, alphas);
+
+            float[] previousColor = RenderSystem.getShaderColor();
+            float previousRed = previousColor[0];
+            float previousGreen = previousColor[1];
+            float previousBlue = previousColor[2];
+            float previousAlpha = previousColor[3];
+            ShaderInstance previousShader = RenderSystem.getShader();
+            RenderSystem.getModelViewStack().pushPose();
+            try {
+                // Camera-centered sphere geometry in eye space: identity modelview + the active
+                // camera projection matrix projects the shells exactly around the camera.
+                RenderSystem.getModelViewStack().setIdentity();
+                RenderSystem.applyModelViewMatrix();
+                RenderSystem.disableCull(); // camera is inside every shell
+                RenderSystem.enableDepthTest(); // occluded behind nearer world surfaces
+                RenderSystem.enableBlend();
+                RenderSystem.defaultBlendFunc();
+                RenderSystem.depthMask(false);
+                RenderSystem.setShader(GameRenderer::getPositionColorShader);
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+                BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+                buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+                // Far to near; white shells commute, but back-to-front matches normal alpha
+                // compositing. The last shell is the opaque whiteout dome at the fog far plane.
+                for (int shell = alphas.length - 1; shell >= 0; shell--) {
+                    float alpha = alphas[shell];
+                    if (alpha <= 0.0005f) {
+                        continue;
+                    }
+                    float radius = VolumeFog.shellRadius(shell + 1, alphas.length, near, far);
+                    emitSphere(buffer, radius, alpha);
+                }
+                BufferUploader.drawWithShader(buffer.end());
+            } finally {
+                RenderSystem.getModelViewStack().popPose();
+                RenderSystem.applyModelViewMatrix();
+                RenderSystem.setShaderColor(previousRed, previousGreen, previousBlue, previousAlpha);
+                RenderSystem.enableCull();
+                RenderSystem.disableBlend();
+                RenderSystem.depthMask(true);
+                RenderSystem.enableDepthTest();
+                if (previousShader != null) {
+                    RenderSystem.setShader(() -> previousShader);
+                }
+            }
+        } catch (Throwable failure) {
+            if (!errorLogged) {
+                errorLogged = true;
+                LOGGER.error("[snow] 3D volume fog shells failed - keeping terrain/particle fog only", failure);
+            }
+        }
+    }
+
+    private static void emitSphere(BufferBuilder buffer, float radius, float alpha) {
+        for (int ring = 0; ring < RINGS; ring++) {
+            int row0 = ring * GRID_WIDTH;
+            int row1 = (ring + 1) * GRID_WIDTH;
+            for (int segment = 0; segment < SEGMENTS; segment++) {
+                int a = row0 + segment;
+                int b = row0 + segment + 1;
+                int c = row1 + segment + 1;
+                int d = row1 + segment;
+                vertex(buffer, a, radius, alpha);
+                vertex(buffer, b, radius, alpha);
+                vertex(buffer, c, radius, alpha);
+                vertex(buffer, d, radius, alpha);
+            }
+        }
+    }
+
+    private static void vertex(BufferBuilder buffer, int gridIndex, float radius, float alpha) {
+        buffer.vertex(UNIT_X[gridIndex] * radius, UNIT_Y[gridIndex] * radius,
+                        UNIT_Z[gridIndex] * radius)
+                .color(1.0f, 1.0f, 1.0f, alpha)
+                .endVertex();
+    }
+
+    private static void logIfNeeded(float harshness, float strength, float near, float far,
+                                    float[] alphas) {
+        SnowWeather.Kind target = ClientSnowWeather.targetKind();
+        boolean settled = strength >= 0.999f
+                && Math.abs(harshness - target.fogHarshness()) <= 0.0005f;
+        if (!activationLogged) {
+            activationLogged = true;
+            LOGGER.info("[snow] 3D volume fog shells active: shells={} near={}m far={}m strength={} "
+                            + "shape=SPHERE depthTested=true covers=ground+horizon+sky+weather+entities "
+                            + "rings={} segments={} outerShellAlpha={}",
+                    alphas.length, near, far, strength, RINGS, SEGMENTS,
+                    alphas.length == 0 ? 0.0f : alphas[alphas.length - 1]);
+        }
+        if (settled && settledLoggedKind != target) {
+            settledLoggedKind = target;
+            LOGGER.info("[snow] 3D volume fog settled: weather={} shells={} near={}m far={}m "
+                            + "outerShellAlpha={} sphereFogShape=true",
+                    target.name(), alphas.length, near, far,
+                    alphas.length == 0 ? 0.0f : alphas[alphas.length - 1]);
+        }
+    }
+
+    private SnowFogVolumeRenderer() {
+    }
+}

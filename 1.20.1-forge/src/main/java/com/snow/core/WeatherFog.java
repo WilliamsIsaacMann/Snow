@@ -31,7 +31,10 @@ package com.snow.core;
  * (blizzard 1..13 blocks) - so flakes dissolve into the white fog instead of staying crisp and
  * opaque in front of fogged terrain. Both the layered canopy and vanilla weather columns
  * multiply their vertex alpha by this factor (columns also use the particle shader with the
- * same FogStart/FogEnd/FogColor uniforms), so all falling snow is covered by fog at distance.</p>
+ * same FogStart/FogEnd/FogColor uniforms), so all falling snow is covered by fog at distance.
+ * In addition the client renders a camera-centered 3D volumetric white fog shell stack around
+ * the player ({@code com.snow.core.VolumeFog} / {@code SnowFogVolumeRenderer}) with depth
+ * testing so the fog fills the whole scene in every direction, including the sky.</p>
  */
 public final class WeatherFog {
     /** Fog harshness values for plain snow, medium, heavy and blizzard (quarters of the ramp). */
