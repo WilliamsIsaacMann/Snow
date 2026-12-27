@@ -94,7 +94,7 @@ public final class VolumeFog {
     /**
      * Per-shell vertex alphas for {@link #SHELL_COUNT} shells over near..far, scaled by the
      * overall fog {@code strength} (clamped 0..1; pass {@link #opacity(float)} to keep the stack
-     * translucent). The outer shell has alpha {@code strength} and the product of
+     * translucent). Each shell removes the exact fraction needed so that the product of
      * {@code (1 - alpha_i)} through shell i equals
      * {@code 1 - strength * fogAmount(shellRadius(i))}; with strength 0 all alphas are 0.
      */
@@ -109,15 +109,14 @@ public final class VolumeFog {
         float previousTransmittance = 1.0f;
         for (int i = 1; i <= count; i++) {
             float radius = shellRadius(i, count, nearBlocks, farBlocks);
-            float transmittance = 1.0f - fogAmount(radius, nearBlocks, farBlocks);
+            float transmittance = 1.0f - s * fogAmount(radius, nearBlocks, farBlocks);
             float alpha;
             if (previousTransmittance <= 1.0e-6f) {
-                alpha = 1.0f;
+                alpha = transmittance <= 1.0e-6f ? 1.0f : 0.0f;
             } else {
                 alpha = 1.0f - transmittance / previousTransmittance;
             }
-            alpha = Math.max(0.0f, Math.min(1.0f, alpha));
-            alphas[i - 1] = alpha * s;
+            alphas[i - 1] = Math.max(0.0f, Math.min(1.0f, alpha));
             previousTransmittance = transmittance;
         }
         return alphas;

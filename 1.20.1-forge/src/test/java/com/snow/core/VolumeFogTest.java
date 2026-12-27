@@ -67,13 +67,9 @@ class VolumeFogTest {
         float opacity = VolumeFog.MAX_VOLUME_OPACITY;
         float[] alphas = VolumeFog.shellAlphas(near, far, opacity);
         assertEquals(VolumeFog.SHELL_COUNT, alphas.length);
-        assertEquals(opacity, alphas[alphas.length - 1], 0.0001f,
-                "outer shell must stay translucent at the 55% blizzard cap");
-        assertTrue(alphas[alphas.length - 1] < 1.0f,
-                "outer shell must never be fully opaque");
         float transmittance = 1.0f;
         for (int i = 0; i < alphas.length; i++) {
-            assertTrue(alphas[i] >= 0.0f && alphas[i] <= opacity + 0.0001f);
+            assertTrue(alphas[i] >= 0.0f && alphas[i] <= 1.0f);
             transmittance *= 1.0f - alphas[i];
             float radius = VolumeFog.shellRadius(i + 1, VolumeFog.SHELL_COUNT, near, far);
             float expectedOpacity = opacity * VolumeFog.fogAmount(radius, near, far);
@@ -81,16 +77,22 @@ class VolumeFogTest {
                     "cumulative shell opacity at shell " + (i + 1)
                             + " must match opacity * fogAmount");
         }
-        assertEquals(opacity, 1.0f - transmittance, 0.0001f);
+        assertEquals(opacity, 1.0f - transmittance, 0.0001f,
+                "total stacked opacity must equal the translucent blizzard cap");
+        assertTrue(transmittance > 0.4f,
+                "sky must keep at least ~45% of its background through the blizzard veil");
     }
 
     @Test
     void strengthScalesShellAlphasAndInvalidInputsAreSafe() {
         float[] half = VolumeFog.shellAlphas(1.0f, 16.0f, 0.5f);
-        assertEquals(0.5f, half[half.length - 1], 0.0001f);
+        float transmittance = 1.0f;
         for (float alpha : half) {
-            assertTrue(alpha >= 0.0f && alpha <= 0.5f);
+            assertTrue(alpha >= 0.0f && alpha <= 1.0f);
+            transmittance *= 1.0f - alpha;
         }
+        assertEquals(0.5f, 1.0f - transmittance, 0.0001f,
+                "total stacked opacity must equal the requested 50% strength");
         float[] zero = VolumeFog.shellAlphas(1.0f, 16.0f, 0.0f);
         float[] invalid = VolumeFog.shellAlphas(20.0f, 10.0f, 1.0f);
         float[] nanStrength = VolumeFog.shellAlphas(Float.NaN, 10.0f, 1.0f);

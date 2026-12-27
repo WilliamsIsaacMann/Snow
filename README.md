@@ -208,7 +208,8 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
     inside the US National Weather Service blizzard criterion (visibility below 1/4 mile /
     402 m).
   Fog color is **pure white (RGB 1,1,1) at every weather tier and every time of day** - plain
-  snow's vanilla distance fog is white too, not pale blue, and blizzard is a solid white wall.
+  snow's vanilla distance fog is white too, not pale blue, and blizzard is a dense white haze
+  (the 3D volume itself stays translucent so the sky still has depth).
   **Fog covers the snow particles at distance while flakes stay strong pure white up close**:
   `WeatherFog.snowflakeVisibility(distance, harshness)` returns an alpha multiplier that stays
   at 1 from the fog near plane until 25% of the fog span (`snowflakeFadeStartBlocks`), then
@@ -243,7 +244,8 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   are untouched. Logs: `3D volume fog shells active: shells=32 near=...m far=...m strength=...
   opacity=... translucent=true shape=SPHERE depthTested=true ... outerShellAlpha=...` and
   `3D volume fog settled: weather=BLIZZARD ... opacity=0.55 translucent=true
-  outerShellAlpha=0.55 sphereFogShape=true`.
+  outerShellAlpha=... sphereFogShape=true` (opacity is the cumulative stacked veil; the
+  outermost shell's own alpha is only the final increment).
   `onRenderFog` MUST call `event.setCanceled(true)` after changing the planes: in Forge 1.20.1
   `ViewportEvent.RenderFog` is `@Cancelable` and `ForgeHooksClient.onFogRender` only copies the
   modified near/far distances into `RenderSystem.setShaderFogStart/End` when `post(event)`
