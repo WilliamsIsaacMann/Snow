@@ -2,10 +2,16 @@ package com.snow.client;
 
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
+import com.snow.core.WeatherFog;
 import com.snow.worldgen.SnowWeather;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.FogRenderer;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.FogType;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.slf4j.Logger;
@@ -57,22 +63,25 @@ public final class ClientSnowWeather {
 
     /** Immutable visual parameters of the currently rendered weather. */
     public static final class View {
-        private static final View PLAIN = new View(1.0f, 1.0f, 0.0f);
+        private static final View PLAIN = new View(1.0f, 1.0f, 0.0f, 0.0f);
         private final float speed;
         private final float density;
         private final float coherence;
+        private final float fogHarshness;
 
-        private View(float speed, float density, float coherence) {
+        private View(float speed, float density, float coherence, float fogHarshness) {
             this.speed = speed;
             this.density = density;
             this.coherence = coherence;
+            this.fogHarshness = fogHarshness;
         }
 
         public static View of(SnowWeather.Kind kind) {
             if (kind == null) {
                 return PLAIN;
             }
-            return new View(kind.speedMultiplier(), kind.density(), kind.flowCoherence());
+            return new View(kind.speedMultiplier(), kind.density(), kind.flowCoherence(),
+                    kind.fogHarshness());
         }
 
         public float speed() {
@@ -87,6 +96,10 @@ public final class ClientSnowWeather {
             return this.coherence;
         }
 
+        public float fogHarshness() {
+            return this.fogHarshness;
+        }
+
         public boolean isVanilla() {
             return this.speed <= 1.0001f && this.density <= 1.0001f && this.coherence <= 0.0001f;
         }
@@ -96,7 +109,8 @@ public final class ClientSnowWeather {
             return new View(
                     from.speed + (to.speed - from.speed) * f,
                     from.density + (to.density - from.density) * f,
-                    from.coherence + (to.coherence - from.coherence) * f);
+                    from.coherence + (to.coherence - from.coherence) * f,
+                    from.fogHarshness + (to.fogHarshness - from.fogHarshness) * f);
         }
     }
 
@@ -125,6 +139,7 @@ public final class ClientSnowWeather {
      */
     private static double coherenceIntegralTicks;
     private static boolean virtualClockLogged;
+    private static boolean fogErrorLogged;
 
     public static SnowWeather.Kind targetKind() {
         return targetKind;
@@ -236,19 +251,20 @@ public final class ClientSnowWeather {
             transitionStartNanos = now;
             transitionDurationNanos = 0L;
             LOGGER.info("[snow] client weather synced immediately: {} ({}), speed={}x, density={}, "
-                            + "flowCoherence={}, overheadCanopy=true",
+                            + "flowCoherence={}, fogHarshness={}, overheadCanopy=true",
                     next.displayName(), next.name(), destination.speed(), destination.density(),
-                    destination.coherence());
+                    destination.coherence(), destination.fogHarshness());
         } else {
             from = current;
             to = destination;
             transitionStartNanos = now;
             transitionDurationNanos = (long) transitionTicks * NANOS_PER_TICK;
             LOGGER.info("[snow] client weather transitioning -> {} ({}), ticks={}, from(speed={}x, "
-                            + "density={}, flowCoherence={}) to(speed={}x, density={}, flowCoherence={}), "
-                            + "overheadCanopy=true",
+                            + "density={}, flowCoherence={}, fogHarshness={}) to(speed={}x, density={}, "
+                            + "flowCoherence={}, fogHarshness={}), overheadCanopy=true",
                     next.displayName(), next.name(), transitionTicks, current.speed(), current.density(),
-                    current.coherence(), destination.speed(), destination.density(), destination.coherence());
+                    current.coherence(), current.fogHarshness(), destination.speed(), destination.density(),
+                    destination.coherence(), destination.fogHarshness());
         }
     }
 
@@ -267,9 +283,46 @@ public final class ClientSnowWeather {
         coherenceIntegralTicks = 0.0d;
         lastRenderRealTicks = Double.NaN;
         virtualClockLogged = false;
+        fogErrorLogged = false;
         if (wasChanged) {
             LOGGER.info("[snow] client weather reset to snow (previous target={}, wasManaged={}) reason={}",
                     previousTarget.name(), wasManaged, reason);
+        }
+    }
+
+    /**
+     * Weather fog: harsher Snow weather pulls the terrain fog planes closer, smoothly
+     * interpolated through the same weather transitions as speed/density. Only the overworld of
+     * a Snow-managed world is touched; normal worlds, the menu world and other dimensions keep
+     * untouched vanilla fog.
+     */
+    @SubscribeEvent
+    public static void onRenderFog(ViewportEvent.RenderFog event) {
+        try {
+            if (!managed || event.getMode() != FogRenderer.FogMode.FOG_TERRAIN
+                    || event.getType() != FogType.NONE) {
+                return;
+            }
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.level == null || !Level.OVERWORLD.equals(minecraft.level.dimension())) {
+                return;
+            }
+            WeatherFog.Range range = WeatherFog.range(view().fogHarshness(),
+                    Math.max(1, minecraft.options.getEffectiveRenderDistance()) * 16.0f);
+            // Preserve any tighter vanilla/other-mod fog (blindness, darkness, etc.); weather
+            // fog only ever pulls the planes closer.
+            float near = Math.min(event.getNearPlaneDistance(), range.nearBlocks());
+            float far = Math.min(event.getFarPlaneDistance(), range.farBlocks());
+            if (far <= near) {
+                far = near + 1.0f;
+            }
+            event.setNearPlaneDistance(Math.max(0.0f, near));
+            event.setFarPlaneDistance(far);
+        } catch (Throwable failure) {
+            if (!fogErrorLogged) {
+                fogErrorLogged = true;
+                LOGGER.error("[snow] weather fog hook failed - keeping vanilla fog", failure);
+            }
         }
     }
 

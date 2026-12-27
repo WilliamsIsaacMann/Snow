@@ -48,6 +48,7 @@ public final class SnowWeatherCommand {
         source.sendSuccess(() -> Component.literal("[Snow] weather is " + current.displayName()
                 + " (" + current.name() + "), speed=" + current.speedMultiplier() + "x, density="
                 + current.density() + "x, flowCoherence=" + current.flowCoherence()
+                + ", fogHarshness=" + current.fogHarshness()
                 + ", accumulation=" + (interval > 0 ? "every " + interval + " ticks" : "never")
                 + (remaining > 0 ? ", transitioning (" + remaining + " ticks remaining)" : "")), false);
         return 1;

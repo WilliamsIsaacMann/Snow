@@ -15,16 +15,18 @@ import java.util.Locale;
  *
  * <ul>
  *   <li>{@link Kind#SNOW} - original vanilla snow rendering at original speed, <b>no</b> snow
- *       accumulation.</li>
+ *       accumulation, baseline light haze.</li>
  *   <li>{@link Kind#MEDIUM_SNOW} - original vanilla snow texture at a slightly faster
- *       falling/animation speed, light snow accumulation every 40 ticks.</li>
+ *       falling/animation speed, light snow accumulation every 40 ticks and a light fog.</li>
  *   <li>{@link Kind#HEAVY_SNOW} - modified, denser snow render (3x dense weather sheet),
- *       accumulation every 20 ticks.</li>
+ *       accumulation every 20 ticks and a clearly denser fog.</li>
  *   <li>{@link Kind#BLIZZARD} - denser still (6x weather sheet) with all snow columns and the
- *       layered snow volume flowing in the same direction, and its own fast accumulation tier:
- *       every 10 ticks with {@code blizzardAccumulationAttemptsPerInterval} (default 4096)
- *       column attempts - one fast tier above normal snow and several times heavier than
- *       medium/heavy snow.</li>
+ *       layered snow volume flowing in the same direction, its own fast accumulation tier
+ *       (every 10 ticks with {@code blizzardAccumulationAttemptsPerInterval}, default 4096
+ *       attempts) and a dense whiteout fog. Fog harshness rises from 0 (snow) through 1/3
+ *       (medium) and 2/3 (heavy) to 1 (blizzard); at 32 chunks (512 blocks = 512 m at the
+ *       1 block = 1 m Minecraft scale) blizzard fog ends at 194.6 m (~1/8 mile, within the NWS
+ *       blizzard criterion of visibility below 1/4 mile = 402 m).</li>
  * </ul>
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by
@@ -46,21 +48,24 @@ public final class SnowWeather {
 
     /** The four Snow weather types, in cycle order. */
     public enum Kind {
-        SNOW("snow", 1.0f, 1.0f, 0.0f),
-        MEDIUM_SNOW("medium snow", 1.05f, 1.0f, 0.0f),
-        HEAVY_SNOW("heavy snow", 1.1f, 3.0f, 0.0f),
-        BLIZZARD("blizzard", 1.2f, 6.0f, 1.0f);
+        SNOW("snow", 1.0f, 1.0f, 0.0f, 0.0f),
+        MEDIUM_SNOW("medium snow", 1.05f, 1.0f, 0.0f, 1.0f / 3.0f),
+        HEAVY_SNOW("heavy snow", 1.1f, 3.0f, 0.0f, 2.0f / 3.0f),
+        BLIZZARD("blizzard", 1.2f, 6.0f, 1.0f, 1.0f);
 
         private final String displayName;
         private final float speedMultiplier;
         private final float density;
         private final float flowCoherence;
+        private final float fogHarshness;
 
-        Kind(String displayName, float speedMultiplier, float density, float flowCoherence) {
+        Kind(String displayName, float speedMultiplier, float density, float flowCoherence,
+             float fogHarshness) {
             this.displayName = displayName;
             this.speedMultiplier = speedMultiplier;
             this.density = density;
             this.flowCoherence = flowCoherence;
+            this.fogHarshness = fogHarshness;
         }
 
         public String displayName() {
@@ -86,6 +91,16 @@ public final class SnowWeather {
          */
         public float flowCoherence() {
             return this.flowCoherence;
+        }
+
+        /**
+         * Fog harshness 0..1 interpolated smoothly in weather transitions: 0 = light snow
+         * haze, 1/3 = medium snow, 2/3 = heavy snow, 1 = blizzard whiteout. The client turns
+         * this into near/far fog distances scaled to the current render distance
+         * ({@code com.snow.core.WeatherFog}).
+         */
+        public float fogHarshness() {
+            return this.fogHarshness;
         }
 
         /** Plain snow never accumulates steadily; the other types do. */
@@ -234,9 +249,11 @@ public final class SnowWeather {
             if (!transitionLogged && now >= transitionEndTick) {
                 transitionLogged = true;
                 LOGGER.info("[snow] weather transition complete: {} (speed={}x, density={}, flowCoherence={}, "
-                                + "accumulationEvery={} ticks, accumulationAttempts={}, weatherParticles=NONE)",
+                                + "fogHarshness={}, accumulationEvery={} ticks, accumulationAttempts={}, "
+                                + "weatherParticles=NONE)",
                         current.displayName(), current.speedMultiplier(), current.density(),
-                        current.flowCoherence(), accumulationIntervalTicks(config, current),
+                        current.flowCoherence(), current.fogHarshness(),
+                        accumulationIntervalTicks(config, current),
                         accumulationAttemptsPerInterval(config, current));
             }
 
@@ -292,11 +309,11 @@ public final class SnowWeather {
         long duration = duration(config, kind, overworld.random);
         nextSwitchAtTick = now + duration;
         LOGGER.info("[snow] weather -> {} ({}), duration={} ticks, transition={} ticks, speed={}x, "
-                        + "density={}, flowCoherence={}, accumulationEvery={} ticks, "
+                        + "density={}, flowCoherence={}, fogHarshness={}, accumulationEvery={} ticks, "
                         + "accumulationAttempts={}, weatherParticles=NONE reason={}",
                 kind.displayName(), kind.name(), duration, transitionTicks, kind.speedMultiplier(),
-                kind.density(), kind.flowCoherence(), accumulationIntervalTicks(config, kind),
-                accumulationAttemptsPerInterval(config, kind), reason);
+                kind.density(), kind.flowCoherence(), kind.fogHarshness(),
+                accumulationIntervalTicks(config, kind), accumulationAttemptsPerInterval(config, kind), reason);
         SnowWeatherNet.broadcast(overworld, kind, transitionTicks);
     }
 

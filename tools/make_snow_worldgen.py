@@ -43,11 +43,15 @@ top-leaf rule because they are covered fully by snow blocks. Dynamic accumulatio
 by default (`accumulationEnabled=false` in config); SnowAccumulator mirrors the same ground
 burying rule for already-generated chunks.
 
-LARGE-SCALE FORESTS: the vegetation humidity noise xz_scale is 0.35 (was 0.9) so field/forest
-patches are ~2.5x larger; SnowForestBiomeSource uses fields < -0.20, forest -0.20..0.10 and a
-broad dense old-growth core above 0.10 (edge roughness 0.14) so the middle of every forest
-patch is a large area of tall extra-log trees and mega spruces. Tree attempt counts per chunk:
-forest 8-10 (avg 9), dense core 12-14 (avg 13).
+BROAD OPEN PLAINS: the vegetation humidity noise xz_scale is 0.20 (0.35 previously, 0.9
+originally) so field/forest patches are ~4.5x larger in area than the first version and ~1.75x
+larger than the previous 0.35 pass. SnowForestBiomeSource now uses fields < 0.05,
+forest 0.05..0.42 and a small dense old-growth core above 0.42 (edge roughness 0.13): the
+majority of the world is open snow fields (rare lone spruces), forest is a narrower belt, and
+old-growth is only a small central core. Tree attempt counts per chunk are reduced too:
+forest 5-7 (avg 6, was 9), dense core 8-10 (avg 9, was 13). The terrain height noise scales
+are also lower frequency (continentalness 0.45, erosion 0.8, ridge 1.3) so the fields roll more
+broadly.
 
 TREE HEIGHTS BY FOREST DENSITY: trees spawn on the grass block at vanilla height (no global
 +5 shift) with height varied by forest density + randomness:
@@ -123,10 +127,10 @@ Y_GRADIENT = {
 HEIGHT = add(
     Y_GRADIENT,
     add(
-        mul(noise("minecraft:continentalness", 0.6), 0.07),        # very broad swells (~2000 blocks)
+        mul(noise("minecraft:continentalness", 0.45), 0.07),       # even broader swells
         add(
-            mul(noise("minecraft:erosion", 1.2), 0.03),            # medium rolling fields
-            mul(noise("minecraft:ridge", 2.0), 0.02),              # small soft undulations
+            mul(noise("minecraft:erosion", 0.8), 0.03),            # broad rolling fields
+            mul(noise("minecraft:ridge", 1.3), 0.02),              # broad soft undulations
         ),
     ),
 )
@@ -148,7 +152,7 @@ NOISE_ROUTER = {
     "fluid_level_spread": 0.0,
     "lava": 0.0,
     "temperature": 0.0,
-    "vegetation": noise("minecraft:vegetation", 0.35),             # forest patch humidity (large-scale forests)
+    "vegetation": noise("minecraft:vegetation", 0.20),             # broad field/forest patch humidity
     "continents": noise("minecraft:continentalness", 0.25),
     "erosion": noise("minecraft:erosion", 0.25),
     "depth": 0.0,
@@ -325,12 +329,12 @@ def placed_trees(feature: str, distribution: list[tuple[int, int]]) -> dict:
     }
 
 
-# Denser forests: forest ~8-10 attempts/chunk (avg 9, was ~5); dense old-growth core
-# ~12-14 attempts/chunk (avg 13, was ~9). Species/height variants all keep the sapling
-# survival check inside the selectors (see TREE_SAPLING_CHECK below).
-SPRUCE_FOREST_TREES = placed_trees("snow:forest_trees", [(8, 2), (9, 4), (10, 2)])
+# Sparser forests now that the world is mostly open snow plains: forest ~5-7 attempts/chunk
+# (avg 6, was 9); dense old-growth core ~8-10 attempts/chunk (avg 9, was 13). Species/height
+# variants all keep the sapling survival check inside the selectors (see TREE_SAPLING_CHECK).
+SPRUCE_FOREST_TREES = placed_trees("snow:forest_trees", [(5, 2), (6, 4), (7, 2)])
 DENSE_SPRUCE_FOREST_TREES = placed_trees(
-    "snow:dense_forest_trees", [(12, 2), (13, 4), (14, 2)]
+    "snow:dense_forest_trees", [(8, 2), (9, 4), (10, 2)]
 )
 
 # --------------------------------------------------------------------------- tree heights by forest density

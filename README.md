@@ -106,20 +106,22 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   and large mega spruces, instead of a narrow strip. It is a custom BiomeSource rather than a
   `multi_noise` explicit list because vanilla treats explicit multi-noise lists as experimental
   and shows the "Experimental Features" screen on world creation.
-  - `snow:snow_fields` - open snow fields with rare lone spruces (`spruce_field_trees`).
-  - `snow:spruce_forest` - mixed spruce/pine forest (`spruce_forest_trees`).
-  - `snow:dense_spruce_forest` - old-growth spruce core, denser and with mega spruce
-    (`dense_spruce_forest_trees`).
+  - `snow:snow_fields` - large open snow fields (majority of the world) with rare lone spruces
+    (`spruce_field_trees`, 90% empty chunks, 10% one vanilla-height spruce).
+  - `snow:spruce_forest` - narrower mixed spruce/pine forest belt (`spruce_forest_trees`,
+    reduced to 5/6/7 attempts per chunk, weighted average 6).
+  - `snow:dense_spruce_forest` - small old-growth core with mega spruce (`dense_spruce_forest_trees`,
+    reduced to 8/9/10 attempts per chunk, weighted average 9).
   **Trees spawn on the grass block and keep vanilla heights**, varied by forest density and
   randomness (extra logs inserted at the base; denser forest = taller average tree):
   - `snow:snow_fields` - original vanilla height (`snow:spruce_0`, extra 0 logs).
   - `snow:spruce_forest` - `snow:forest_trees`: random extra 0, 1 or 2 logs at the base
-    (average +1; 2/3 spruce, 1/3 pine). Tree attempts per chunk: **8, 9 or 10** (weighted
-    average 9, up from ~5).
+    (average +1; 2/3 spruce, 1/3 pine). Tree attempts per chunk: **5, 6 or 7** (weighted
+    average 6, reduced from 9 so forests are sparser and plains stay open).
   - `snow:dense_spruce_forest` - `snow:dense_forest_trees`: random extra 1, 2 or 3 logs at the
     base (average +2; 4/9 spruce, 2/9 pine, 1/3 mega spruce). The tallest is +3 extra spruce
-    logs from the base. Tree attempts per chunk: **12, 13 or 14** (weighted average 13, up from
-    ~9) for a denser old-growth core.
+    logs from the base. Tree attempts per chunk: **8, 9 or 10** (weighted average 9, reduced
+    from 13) for the small old-growth core.
   Every species/height variant in the selectors keeps the spruce-sapling `would_survive`
   placement check, so all spruce, pine and mega spruce trees spawn correctly on the grass
   surface (before the ground snow cover is placed).
@@ -188,6 +190,19 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
     super-fast mid-transition snow slide until coherence settled. The overhead layered snow
     volume deliberately keeps its own independent per-layer drift directions even in blizzard,
     so it never slides as one same-direction sheet.
+  **Weather fog (`ViewportEvent.RenderFog` + `com.snow.core.WeatherFog`)**: each harsher Snow
+  weather pulls both terrain fog planes closer. Fog harshness is a fourth interpolated weather
+  field - plain snow 0, medium snow 1/3, heavy snow 2/3, blizzard 1 - so fog thickens and lifts
+  smoothly over the same 10 s linear weather transition as speed and flake density. Near plane
+  goes from 50% of the render distance at plain snow down to 4% in a blizzard; far plane goes
+  from 95% down to 38%. At the 1 block = 1 meter world scale and a 32-chunk render distance
+  (512 blocks = 512 m), fog ends at **486 m (snow), 390 m (medium), 294 m (heavy) and 195 m
+  (blizzard)**. That blizzard visibility is ~1/8 mile, a severe real-world whiteout inside the
+  US National Weather Service blizzard criterion (visibility below 1/4 mile / 402 m); because the
+  fractions scale with render distance, a 12-chunk view (192 m) gets proportionally dense fog
+  ending at 73 m in blizzard instead of no fog beyond the horizon. Only the overworld of a Snow
+  world is affected (`managed` weather sync), and existing tighter fog effects (blindness,
+  darkness, water, other dimensions, normal worlds and the menu world) are left untouched.
   **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
   only draws vertical columns around the player, which end above/below the camera, so looking
   straight up showed empty sky. In every Snow world (all four types, including plain snow) a
