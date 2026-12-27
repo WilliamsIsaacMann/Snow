@@ -227,20 +227,23 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   terrain, entities, translucent blocks, particles and weather; before the first-person hand
   and HUD) the mod now draws a stack of **32 concentric translucent white sphere shells**
   around the camera with depth testing against the rendered scene and depth writes off. Pixels
-  whose scene depth is farther than a shell get that shell's white haze; the outermost shell is
-  fully opaque at the effective fog far plane, forming a solid white 3D dome in every direction
-  - ground, horizon, sky, falling snow and other particles. Shell radii are evenly spaced from
-  the effective fog near to far planes and `VolumeFog.shellAlphas` picks each alpha from the
-  smoothstep transmittance curve, so the accumulated opacity matches `WeatherFog` exactly
-  (blizzard 2..24 blocks -> 32 whiteout shells, medium 64..220, heavy 16..88). The volume
-  strength is 0 in plain snow and ramps smoothly to 1 by half-way to medium snow, so plain snow
-  keeps its accepted vanilla-like look and SNOW<->MEDIUM transitions fade the whiteout in/out
-  smoothly; terrain fog shape is also set to spherical (`FogShape.SPHERE`) to match. All shells
-  go into one `position_color` buffer/draw call (~49k vertices, 1.4 MB) and GL/modelview state
-  is restored in a finally block. Normal worlds, the menu world, other dimensions, underwater
-  cameras (non-air fog) and the HUD/hand are untouched. Logs: `3D volume fog shells active:
-  shells=32 near=...m far=...m strength=... shape=SPHERE depthTested=true covers=ground+horizon+sky+weather+entities`
-  and `3D volume fog settled: weather=BLIZZARD ... outerShellAlpha=1.0 sphereFogShape=true`.
+  whose scene depth is farther than a shell get that shell's white haze, covering ground,
+  horizon, sky, falling snow and other particles in every direction. The stack is
+  **translucent**: the outermost shell's opacity is capped at `VolumeFog.MAX_VOLUME_OPACITY`
+  (**55%** in blizzard), so the sky gets a soft white veil instead of snapping to a solid white
+  wall, and the volume builds **linearly** across the whole weather transition (opacity = 55% x
+  harshness: 0% plain snow, ~18% medium, ~37% heavy, 55% blizzard) instead of reaching full
+  strength in the first 1/6 of the transition. Shell radii are evenly spaced from the effective
+  fog near to far planes and `VolumeFog.shellAlphas` picks each alpha from the smoothstep
+  transmittance curve scaled by that opacity (`opacity * fogAmount`, blizzard 2..24 blocks ->
+  32 translucent shells, medium 64..220, heavy 16..88); terrain fog shape is also set to
+  spherical (`FogShape.SPHERE`) to match. All shells go into one `position_color` buffer/draw
+  call (~49k vertices, 1.4 MB) and GL/modelview state is restored in a finally block. Normal
+  worlds, the menu world, other dimensions, underwater cameras (non-air fog) and the HUD/hand
+  are untouched. Logs: `3D volume fog shells active: shells=32 near=...m far=...m strength=...
+  opacity=... translucent=true shape=SPHERE depthTested=true ... outerShellAlpha=...` and
+  `3D volume fog settled: weather=BLIZZARD ... opacity=0.55 translucent=true
+  outerShellAlpha=0.55 sphereFogShape=true`.
   `onRenderFog` MUST call `event.setCanceled(true)` after changing the planes: in Forge 1.20.1
   `ViewportEvent.RenderFog` is `@Cancelable` and `ForgeHooksClient.onFogRender` only copies the
   modified near/far distances into `RenderSystem.setShaderFogStart/End` when `post(event)`

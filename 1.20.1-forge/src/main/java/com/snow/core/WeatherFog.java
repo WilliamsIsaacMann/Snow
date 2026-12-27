@@ -36,7 +36,9 @@ package com.snow.core;
  * full-bright lightmap so their pixels are strong pure white regardless of time of day.
  * In addition the client renders a camera-centered 3D volumetric white fog shell stack around
  * the player ({@code com.snow.core.VolumeFog} / {@code SnowFogVolumeRenderer}) with depth
- * testing so the fog fills the whole scene in every direction, including the sky.</p>
+ * testing so the fog fills the whole scene in every direction, including the sky. The volume is
+ * translucent (opacity builds linearly with harshness and caps at 55% in blizzard), so the sky
+ * keeps depth instead of snapping to an opaque white wall during transitions.</p>
  */
 public final class WeatherFog {
     /** Fog harshness values for plain snow, medium, heavy and blizzard (quarters of the ramp). */

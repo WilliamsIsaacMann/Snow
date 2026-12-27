@@ -29,7 +29,9 @@ import java.util.Locale;
  *       16 m) and 24 m (blizzard, haze from 2 m), with fog color always pure white (RGB 1,1,1)
  *       in every weather tier and at any world time. 24 m is well inside the NWS blizzard
  *       criterion of visibility below 1/4 mile (402 m). The client also draws a custom
- *       camera-centered 3D white fog shell volume around the player (ground, horizon and sky).
+ *       camera-centered 3D white fog shell volume around the player (ground, horizon and sky),
+ *       translucent: linear with harshness and capped at 55% opacity in blizzard so the sky is
+ *       a soft white veil rather than an instant opaque wall.
  *       Snow particles render strong pure white with a full-bright lightmap and stay fully
  *       opaque until 25% into the fog span, fading to transparent by 80% (blizzard 2..7.5
  *       opaque, gone 19.6 blocks) via {@code WeatherFog.snowflakeVisibility}.</li>

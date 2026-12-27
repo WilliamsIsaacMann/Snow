@@ -33,12 +33,14 @@ import org.slf4j.Logger;
  *       depth test and blend white haze over it; shells behind the visible surface are occluded.
  *       The accumulated opacity therefore grows with true 3D camera distance in every direction
  *       (ground, horizon, sky, walls, falling snow and other particles).</li>
- *   <li>The outermost shell has alpha 1 at full weather strength, forming a solid white 3D dome
- *       at the effective visibility distance around the player.</li>
- *   <li>Near flakes/terrain stay visible and haze builds smoothly toward the whiteout; plain
- *       snow (harshness 0) draws no volume shells, so its accepted vanilla-like look is kept.
- *       The fog is pure white; snow flakes draw strong pure white with a full-bright lightmap
- *       and stay opaque until 25% of the fog span, so they remain visible against the haze.</li>
+ *   <li>The volume is translucent: its opacity builds linearly with weather harshness over the
+ *       whole transition and is capped at {@link VolumeFog#MAX_VOLUME_OPACITY} (55% in blizzard),
+ *       so the outermost shell is a soft white veil rather than an opaque wall. The sky/air
+ *       keeps depth instead of snapping to solid white, and the fog encloses gradually.</li>
+ *   <li>Near flakes/terrain stay visible and haze builds smoothly; plain snow (harshness 0)
+ *       draws no volume shells, so its accepted vanilla-like look is kept. The fog is pure white;
+ *       snow flakes draw strong pure white with a full-bright lightmap and stay opaque until 25%
+ *       of the fog span, so they remain visible against the translucent haze.</li>
  *   <li>All shells are emitted into one position_color buffer in a single draw call (32 shells
  *       x 12 rings x 32 segments), and every GL/modelview state is restored in a finally block.</li>
  * </ul>
@@ -99,7 +101,8 @@ public final class SnowFogVolumeRenderer {
             }
             float harshness = ClientSnowWeather.view().fogHarshness();
             float strength = VolumeFog.strength(harshness);
-            if (strength <= 0.001f) {
+            float opacity = VolumeFog.opacity(harshness);
+            if (opacity <= 0.001f) {
                 return; // plain snow keeps its accepted vanilla-like distance fog
             }
             WeatherFog.Range range = ClientSnowWeather.volumeFogRange(harshness);
@@ -109,8 +112,8 @@ public final class SnowFogVolumeRenderer {
                 return;
             }
 
-            float[] alphas = VolumeFog.shellAlphas(near, far, strength);
-            logIfNeeded(harshness, strength, near, far, alphas);
+            float[] alphas = VolumeFog.shellAlphas(near, far, opacity);
+            logIfNeeded(harshness, strength, opacity, near, far, alphas);
 
             float[] previousColor = RenderSystem.getShaderColor();
             float previousRed = previousColor[0];
@@ -135,7 +138,7 @@ public final class SnowFogVolumeRenderer {
                 BufferBuilder buffer = Tesselator.getInstance().getBuilder();
                 buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
                 // Far to near; white shells commute, but back-to-front matches normal alpha
-                // compositing. The last shell is the opaque whiteout dome at the fog far plane.
+                // compositing. All shells stay translucent (outer alpha <= MAX_VOLUME_OPACITY).
                 for (int shell = alphas.length - 1; shell >= 0; shell--) {
                     float alpha = alphas[shell];
                     if (alpha <= 0.0005f) {
@@ -189,24 +192,25 @@ public final class SnowFogVolumeRenderer {
                 .endVertex();
     }
 
-    private static void logIfNeeded(float harshness, float strength, float near, float far,
-                                    float[] alphas) {
+    private static void logIfNeeded(float harshness, float strength, float opacity,
+                                    float near, float far, float[] alphas) {
         SnowWeather.Kind target = ClientSnowWeather.targetKind();
         boolean settled = strength >= 0.999f
                 && Math.abs(harshness - target.fogHarshness()) <= 0.0005f;
         if (!activationLogged) {
             activationLogged = true;
             LOGGER.info("[snow] 3D volume fog shells active: shells={} near={}m far={}m strength={} "
-                            + "shape=SPHERE depthTested=true covers=ground+horizon+sky+weather+entities "
-                            + "rings={} segments={} outerShellAlpha={}",
-                    alphas.length, near, far, strength, RINGS, SEGMENTS,
+                            + "opacity={} translucent=true shape=SPHERE depthTested=true "
+                            + "covers=ground+horizon+sky+weather+entities rings={} segments={} "
+                            + "outerShellAlpha={}",
+                    alphas.length, near, far, strength, opacity, RINGS, SEGMENTS,
                     alphas.length == 0 ? 0.0f : alphas[alphas.length - 1]);
         }
         if (settled && settledLoggedKind != target) {
             settledLoggedKind = target;
             LOGGER.info("[snow] 3D volume fog settled: weather={} shells={} near={}m far={}m "
-                            + "outerShellAlpha={} sphereFogShape=true",
-                    target.name(), alphas.length, near, far,
+                            + "opacity={} translucent=true outerShellAlpha={} sphereFogShape=true",
+                    target.name(), alphas.length, near, far, opacity,
                     alphas.length == 0 ? 0.0f : alphas[alphas.length - 1]);
         }
     }

@@ -7,14 +7,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VolumeFogTest {
     @Test
-    void strengthIsZeroForPlainSnowAndFullForMediumAndHarsher() {
+    void strengthBuildsLinearlyAcrossTheWholeTransition() {
         assertEquals(0.0f, VolumeFog.strength(0.0f), 0.0001f);
         assertEquals(0.0f, VolumeFog.strength(-0.5f), 0.0001f);
         assertEquals(0.0f, VolumeFog.strength(Float.NaN), 0.0001f);
-        assertEquals(0.5f, VolumeFog.strength(VolumeFog.FULL_STRENGTH_HARSHNESS * 0.5f), 0.0001f);
-        assertEquals(1.0f, VolumeFog.strength(VolumeFog.FULL_STRENGTH_HARSHNESS), 0.0001f);
-        assertEquals(1.0f, VolumeFog.strength(1.0f / 3.0f), 0.0001f);
+        assertEquals(1.0f / 6.0f, VolumeFog.strength(1.0f / 6.0f), 0.0001f,
+                "1/6 into the transition the volume must be only ~17% strength, not full");
+        assertEquals(1.0f / 3.0f, VolumeFog.strength(1.0f / 3.0f), 0.0001f);
+        assertEquals(2.0f / 3.0f, VolumeFog.strength(2.0f / 3.0f), 0.0001f);
         assertEquals(1.0f, VolumeFog.strength(1.0f), 0.0001f);
+        assertEquals(1.0f, VolumeFog.strength(5.0f), 0.0001f);
+    }
+
+    @Test
+    void opacityIsCappedAtTranslucentMaximum() {
+        assertEquals(0.0f, VolumeFog.opacity(0.0f), 0.0001f);
+        assertEquals(0.0f, VolumeFog.opacity(Float.NaN), 0.0001f);
+        assertEquals(VolumeFog.MAX_VOLUME_OPACITY / 3.0f, VolumeFog.opacity(1.0f / 3.0f), 0.0001f);
+        assertEquals(VolumeFog.MAX_VOLUME_OPACITY * 2.0f / 3.0f,
+                VolumeFog.opacity(2.0f / 3.0f), 0.0001f);
+        assertEquals(0.55f, VolumeFog.MAX_VOLUME_OPACITY, 0.0001f);
+        assertEquals(0.55f, VolumeFog.opacity(1.0f), 0.0001f,
+                "blizzard volume must stay translucent, never a solid opaque wall");
+        assertEquals(0.55f, VolumeFog.opacity(3.0f), 0.0001f);
     }
 
     @Test
@@ -46,23 +61,27 @@ class VolumeFogTest {
     }
 
     @Test
-    void shellAlphasMatchTheDesiredFogCurveAndOuterShellIsOpaque() {
+    void shellAlphasMatchTheDesiredTranslucentFogCurve() {
         float near = 1.0f;
         float far = 16.0f;
-        float[] alphas = VolumeFog.shellAlphas(near, far, 1.0f);
+        float opacity = VolumeFog.MAX_VOLUME_OPACITY;
+        float[] alphas = VolumeFog.shellAlphas(near, far, opacity);
         assertEquals(VolumeFog.SHELL_COUNT, alphas.length);
-        assertEquals(1.0f, alphas[alphas.length - 1], 0.0001f,
-                "outer shell must be fully opaque in medium/heavy/blizzard");
+        assertEquals(opacity, alphas[alphas.length - 1], 0.0001f,
+                "outer shell must stay translucent at the 55% blizzard cap");
+        assertTrue(alphas[alphas.length - 1] < 1.0f,
+                "outer shell must never be fully opaque");
         float transmittance = 1.0f;
         for (int i = 0; i < alphas.length; i++) {
-            assertTrue(alphas[i] >= 0.0f && alphas[i] <= 1.0f);
+            assertTrue(alphas[i] >= 0.0f && alphas[i] <= opacity + 0.0001f);
             transmittance *= 1.0f - alphas[i];
             float radius = VolumeFog.shellRadius(i + 1, VolumeFog.SHELL_COUNT, near, far);
-            float expectedOpacity = VolumeFog.fogAmount(radius, near, far);
+            float expectedOpacity = opacity * VolumeFog.fogAmount(radius, near, far);
             assertEquals(expectedOpacity, 1.0f - transmittance, 0.002f,
-                    "cumulative shell opacity at shell " + (i + 1) + " must match fogAmount");
+                    "cumulative shell opacity at shell " + (i + 1)
+                            + " must match opacity * fogAmount");
         }
-        assertEquals(1.0f, 1.0f - transmittance, 0.0001f);
+        assertEquals(opacity, 1.0f - transmittance, 0.0001f);
     }
 
     @Test

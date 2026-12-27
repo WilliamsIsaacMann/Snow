@@ -7,38 +7,50 @@ package com.snow.core;
  * <p>Instead of relying only on vanilla's screen-distance fog on terrain, the Snow weather draws
  * a stack of concentric translucent white sphere shells around the camera, each depth-tested
  * against the already rendered world. A pixel whose scene depth is farther than a shell receives
- * that shell's white haze; an opaque outer shell at the effective visibility distance completes
- * the fog in every direction (ground, horizon, sky and snow particles), giving a real 3D
- * whiteout volume rather than a ground-only distance fade.</p>
+ * that shell's white haze, covering ground, horizon, sky and snow particles in every direction.
+ * The stack is deliberately <b>translucent</b>: the outermost shell's opacity is capped at
+ * {@link #MAX_VOLUME_OPACITY} (55%) in blizzard, so the sky gets a soft white veil instead of
+ * turning into a sudden solid white wall, and the volume builds linearly across the whole
+ * weather transition instead of popping in.</p>
  *
  * <p>For shell radii {@code r_i = near + (far - near) * i / SHELL_COUNT} the alpha of each shell
- * is chosen from the desired remaining transmittance {@code T_i = 1 - fogAmount(r_i)}:
- * {@code alpha_i = 1 - T_i / T_{i-1}}. With full weather strength the accumulated opacity at
- * every shell radius therefore equals the smoothstep fog curve used by the fog shader, and the
- * outermost shell (at {@code far}) is fully opaque. All shells are pure white, so blending order
- * does not change the result.</p>
+ * is chosen from the desired remaining transmittance {@code T_i = 1 - opacity * fogAmount(r_i)}:
+ * {@code alpha_i = 1 - T_i / T_{i-1}}. The accumulated opacity at every shell radius therefore
+ * equals {@code opacity * fogAmount(r)}: the smoothstep fog curve used by the fog shader scaled
+ * by the weather opacity (0 in plain snow, up to {@link #MAX_VOLUME_OPACITY} in blizzard). All
+ * shells are pure white, so blending order does not change the result.</p>
  */
 public final class VolumeFog {
-    /** Number of nested sphere shells (including the opaque outer whiteout shell). */
+    /** Number of nested translucent sphere shells. */
     public static final int SHELL_COUNT = 32;
     /**
-     * Harshness at which the 3D volume reaches full strength: plain snow (0) keeps its accepted
-     * vanilla look, and the volume fades in smoothly over the first half of the transition to
-     * medium snow (medium is harshness 1/3, so strength is 1 for medium, heavy and blizzard).
+     * Soft maximum opacity of the volumetric fog stack in full blizzard: the outermost shell is
+     * translucent (never opaque), so the sky/air keeps depth and the fog does not read as a solid
+     * white wall enclosing the player. Medium/heavy/blizzard scale linearly below this cap.
      */
-    public static final float FULL_STRENGTH_HARSHNESS = 1.0f / 6.0f;
+    public static final float MAX_VOLUME_OPACITY = 0.55f;
 
     /**
-     * Overall opacity of the volumetric fog stack for a weather harshness 0..1: 0 at plain snow,
-     * smoothstep up to 1 at {@link #FULL_STRENGTH_HARSHNESS}, clamped afterwards. Non-finite or
-     * negative harshness gives 0.
+     * Volumetric fog strength for a weather harshness 0..1: linear (constant-rate) from 0 at
+     * plain snow to 1 at blizzard, clamped afterwards. The volume therefore fades in evenly over
+     * the whole weather transition instead of reaching full strength after the first 1/6 of the
+     * transition and snapping an opaque shell over the sky while the fog planes are still far
+     * away. Non-finite or negative harshness gives 0.
      */
     public static float strength(float harshness) {
         if (!Float.isFinite(harshness) || harshness <= 0.0f) {
             return 0.0f;
         }
-        float t = Math.min(1.0f, harshness / FULL_STRENGTH_HARSHNESS);
-        return t * t * (3.0f - 2.0f * t);
+        return Math.min(1.0f, harshness);
+    }
+
+    /**
+     * Overall opacity passed to {@link #shellAlphas(float, float, float)} for a weather
+     * harshness: linear {@link #strength(float)} scaled by {@link #MAX_VOLUME_OPACITY}, so plain
+     * snow draws no shells, medium is ~18%, heavy ~37% and blizzard ~55% (never fully opaque).
+     */
+    public static float opacity(float harshness) {
+        return strength(harshness) * MAX_VOLUME_OPACITY;
     }
 
     /**
@@ -81,9 +93,10 @@ public final class VolumeFog {
 
     /**
      * Per-shell vertex alphas for {@link #SHELL_COUNT} shells over near..far, scaled by the
-     * weather {@code strength} (clamped 0..1). With strength 1 the outer shell has alpha 1 and
-     * the product of {@code (1 - alpha_i)} through shell i equals
-     * {@code 1 - fogAmount(shellRadius(i))}; with strength 0 all alphas are 0.
+     * overall fog {@code strength} (clamped 0..1; pass {@link #opacity(float)} to keep the stack
+     * translucent). The outer shell has alpha {@code strength} and the product of
+     * {@code (1 - alpha_i)} through shell i equals
+     * {@code 1 - strength * fogAmount(shellRadius(i))}; with strength 0 all alphas are 0.
      */
     public static float[] shellAlphas(float nearBlocks, float farBlocks, float strength) {
         int count = SHELL_COUNT;
