@@ -190,19 +190,26 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
     super-fast mid-transition snow slide until coherence settled. The overhead layered snow
     volume deliberately keeps its own independent per-layer drift directions even in blizzard,
     so it never slides as one same-direction sheet.
-  **Weather fog (`ViewportEvent.RenderFog` + `com.snow.core.WeatherFog`)**: each harsher Snow
-  weather pulls both terrain fog planes closer. Fog harshness is a fourth interpolated weather
-  field - plain snow 0, medium snow 1/3, heavy snow 2/3, blizzard 1 - so fog thickens and lifts
-  smoothly over the same 10 s linear weather transition as speed and flake density. Near plane
-  goes from 50% of the render distance at plain snow down to 4% in a blizzard; far plane goes
-  from 95% down to 38%. At the 1 block = 1 meter world scale and a 32-chunk render distance
-  (512 blocks = 512 m), fog ends at **486 m (snow), 390 m (medium), 294 m (heavy) and 195 m
-  (blizzard)**. That blizzard visibility is ~1/8 mile, a severe real-world whiteout inside the
-  US National Weather Service blizzard criterion (visibility below 1/4 mile / 402 m); because the
-  fractions scale with render distance, a 12-chunk view (192 m) gets proportionally dense fog
-  ending at 73 m in blizzard instead of no fog beyond the horizon. Only the overworld of a Snow
-  world is affected (`managed` weather sync), and existing tighter fog effects (blindness,
-  darkness, water, other dimensions, normal worlds and the menu world) are left untouched.
+  **Weather fog (`ViewportEvent.RenderFog` + `ViewportEvent.ComputeFogColor` +
+  `com.snow.core.WeatherFog`)**: each harsher Snow weather pulls both terrain fog planes to
+  fixed real-world sight distances in blocks (1 block = 1 m, independent of render distance;
+  the hook only pulls vanilla planes closer, so a shorter view distance still caps them). Fog
+  harshness is a fourth interpolated weather field - plain snow 0, medium snow 1/3, heavy snow
+  2/3, blizzard 1 - so fog thickens and clears smoothly over the same 10 s linear weather
+  transition as speed and flake density:
+  - plain snow: **768..1024 blocks** (light-snow visibility &gt; 1 km, beyond the 32-chunk view,
+    so plain snow keeps vanilla fog unchanged);
+  - medium snow: **96..320 blocks** (moderate snow visibility ~320 m);
+  - heavy snow: **32..160 blocks** (heavy snow visibility ~160 m);
+  - blizzard: **4..48 blocks** - haze starts almost at the player and everything is fully
+    whited out by **48 m (~157 ft, ~1/33 mile)**, a severe real-world blizzard whiteout well
+    inside the US National Weather Service blizzard criterion (visibility below 1/4 mile /
+    402 m; real whiteouts are commonly near-zero to ~100 m).
+  Fog color blends toward **pure white (RGB 1,1,1)** as harshness rises: 0% white at plain snow,
+  35% medium, 70% heavy and **100% pure white in blizzard**, so a blizzard is a solid white fog
+  wall instead of pale blue distance haze. Only the overworld of a Snow world is affected
+  (`managed` weather sync); existing tighter fog effects (blindness, darkness), water fog,
+  other dimensions, normal worlds and the menu world stay untouched.
   **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
   only draws vertical columns around the player, which end above/below the camera, so looking
   straight up showed empty sky. In every Snow world (all four types, including plain snow) a

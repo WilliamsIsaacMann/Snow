@@ -6,29 +6,57 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WeatherFogTest {
+    private static final float MEDIUM = 1.0f / 3.0f;
+    private static final float HEAVY = 2.0f / 3.0f;
+
     @Test
-    void snowHasLightHazeAt32Chunks() {
-        WeatherFog.Range range = WeatherFog.range(0.0f, 512.0f);
-        assertEquals(256.0f, range.nearBlocks(), 0.01f);
-        assertEquals(486.4f, range.farBlocks(), 0.01f);
+    void plainSnowStaysAtVanillaVisibility() {
+        WeatherFog.Range range = WeatherFog.range(0.0f);
+        assertEquals(768.0f, range.nearBlocks(), 0.01f);
+        assertEquals(1024.0f, range.farBlocks(), 0.01f);
+        assertEquals(0.0f, WeatherFog.whiteness(0.0f), 0.001f);
     }
 
     @Test
-    void blizzardScalesToRealWhiteoutAt32Chunks() {
-        WeatherFog.Range range = WeatherFog.range(1.0f, 512.0f);
-        assertEquals(20.48f, range.nearBlocks(), 0.01f);
-        assertEquals(194.56f, range.farBlocks(), 0.01f);
-        // NWS blizzard threshold: visibility below 1/4 mile (~402 blocks/meters).
-        assertTrue(range.farBlocks() < 402.0f, "blizzard visibility must be inside the NWS blizzard bound");
-        assertTrue(range.farBlocks() >= 100.0f, "blizzard visibility should stay realistic, not near-zero-room");
+    void tiersFollowRealWorldSightDistances() {
+        WeatherFog.Range medium = WeatherFog.range(MEDIUM);
+        assertEquals(96.0f, medium.nearBlocks(), 0.01f);
+        assertEquals(320.0f, medium.farBlocks(), 0.01f);
+
+        WeatherFog.Range heavy = WeatherFog.range(HEAVY);
+        assertEquals(32.0f, heavy.nearBlocks(), 0.01f);
+        assertEquals(160.0f, heavy.farBlocks(), 0.01f);
+
+        WeatherFog.Range blizzard = WeatherFog.range(1.0f);
+        assertEquals(4.0f, blizzard.nearBlocks(), 0.01f);
+        assertEquals(48.0f, blizzard.farBlocks(), 0.01f);
+    }
+
+    @Test
+    void blizzardIsVeryFoggyAndInsideRealBlizzardCriterion() {
+        WeatherFog.Range blizzard = WeatherFog.range(1.0f);
+        assertTrue(blizzard.farBlocks() <= WeatherFog.NWS_BLIZZARD_VISIBILITY_BLOCKS,
+                "blizzard visibility must be inside the NWS below-1/4-mile (402 m) criterion");
+        assertTrue(blizzard.farBlocks() <= 64.0f,
+                "whiteout must be very foggy (48 m visibility), not just a distant edge haze");
+        assertEquals(WeatherFog.BLIZZARD_VISIBILITY_BLOCKS, blizzard.farBlocks(), 0.01f);
+        assertTrue(blizzard.nearBlocks() <= 8.0f, "blizzard haze begins almost immediately");
+        assertTrue(blizzard.farBlocks() > blizzard.nearBlocks());
+    }
+
+    @Test
+    void blizzardFogColorIsPureWhite() {
+        assertEquals(1.0f, WeatherFog.whiteness(1.0f), 0.0001f);
+        assertEquals(0.35f, WeatherFog.whiteness(MEDIUM), 0.0001f);
+        assertEquals(0.70f, WeatherFog.whiteness(HEAVY), 0.0001f);
     }
 
     @Test
     void harsherWeatherAlwaysBringsFogCloser() {
-        float[] tiers = {0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f};
+        float[] tiers = {0.0f, MEDIUM, HEAVY, 1.0f};
         WeatherFog.Range previous = null;
         for (float h : tiers) {
-            WeatherFog.Range current = WeatherFog.range(h, 512.0f);
+            WeatherFog.Range current = WeatherFog.range(h);
             assertTrue(current.farBlocks() > current.nearBlocks());
             if (previous != null) {
                 assertTrue(current.nearBlocks() < previous.nearBlocks(), "near must shrink");
@@ -39,32 +67,28 @@ class WeatherFogTest {
     }
 
     @Test
-    void transitionMidpointInterpolatesBetweenTiers() {
-        WeatherFog.Range snow = WeatherFog.range(0.0f, 512.0f);
-        WeatherFog.Range mid = WeatherFog.range(0.5f, 512.0f);
-        WeatherFog.Range blizzard = WeatherFog.range(1.0f, 512.0f);
-        assertTrue(mid.nearBlocks() < snow.nearBlocks() && mid.nearBlocks() > blizzard.nearBlocks());
-        assertTrue(mid.farBlocks() < snow.farBlocks() && mid.farBlocks() > blizzard.farBlocks());
-    }
+    void transitionsInterpolateSmoothlyBetweenTierKeyframes() {
+        // Halfway between medium and heavy (h = 0.5): near (96+32)/2 = 64, far (320+160)/2 = 240.
+        WeatherFog.Range mid = WeatherFog.range(0.5f);
+        assertEquals(64.0f, mid.nearBlocks(), 0.01f);
+        assertEquals(240.0f, mid.farBlocks(), 0.01f);
+        assertEquals(0.525f, WeatherFog.whiteness(0.5f), 0.001f);
 
-    @Test
-    void smallerRenderDistanceKeepsFogInsideView() {
-        WeatherFog.Range range = WeatherFog.range(1.0f, 192.0f);
-        assertEquals(7.68f, range.nearBlocks(), 0.01f);
-        assertEquals(72.96f, range.farBlocks(), 0.01f);
-        assertTrue(range.farBlocks() < 192.0f);
+        // Halfway between snow and medium (h = 1/6): near (768+96)/2 = 432, far (1024+320)/2 = 672.
+        WeatherFog.Range low = WeatherFog.range(1.0f / 6.0f);
+        assertEquals(432.0f, low.nearBlocks(), 0.01f);
+        assertEquals(672.0f, low.farBlocks(), 0.01f);
     }
 
     @Test
     void invalidValuesAreClampedToSafeRange() {
-        assertEquals(WeatherFog.range(0.0f, 512.0f).farBlocks(),
-                WeatherFog.range(-5.0f, 512.0f).farBlocks(), 0.001f);
-        assertEquals(WeatherFog.range(1.0f, 512.0f).farBlocks(),
-                WeatherFog.range(5.0f, 512.0f).farBlocks(), 0.001f);
-        WeatherFog.Range tiny = WeatherFog.range(1.0f, 0.0f);
-        assertTrue(tiny.farBlocks() > tiny.nearBlocks());
-        assertTrue(Float.isFinite(tiny.farBlocks()));
-        WeatherFog.Range nan = WeatherFog.range(Float.NaN, Float.NaN);
+        assertEquals(WeatherFog.range(0.0f).farBlocks(),
+                WeatherFog.range(-5.0f).farBlocks(), 0.001f);
+        assertEquals(WeatherFog.range(1.0f).farBlocks(),
+                WeatherFog.range(5.0f).farBlocks(), 0.001f);
+        WeatherFog.Range nan = WeatherFog.range(Float.NaN);
         assertTrue(nan.farBlocks() > nan.nearBlocks());
+        assertTrue(Float.isFinite(nan.farBlocks()));
+        assertEquals(0.0f, WeatherFog.whiteness(Float.NaN), 0.001f);
     }
 }

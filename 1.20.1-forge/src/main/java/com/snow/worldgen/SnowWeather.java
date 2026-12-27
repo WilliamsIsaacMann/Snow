@@ -23,10 +23,11 @@ import java.util.Locale;
  *   <li>{@link Kind#BLIZZARD} - denser still (6x weather sheet) with all snow columns and the
  *       layered snow volume flowing in the same direction, its own fast accumulation tier
  *       (every 10 ticks with {@code blizzardAccumulationAttemptsPerInterval}, default 4096
- *       attempts) and a dense whiteout fog. Fog harshness rises from 0 (snow) through 1/3
- *       (medium) and 2/3 (heavy) to 1 (blizzard); at 32 chunks (512 blocks = 512 m at the
- *       1 block = 1 m Minecraft scale) blizzard fog ends at 194.6 m (~1/8 mile, within the NWS
- *       blizzard criterion of visibility below 1/4 mile = 402 m).</li>
+ *       attempts) and a very dense pure-white whiteout fog. Fog harshness rises from 0 (snow)
+ *       through 1/3 (medium) and 2/3 (heavy) to 1 (blizzard); fixed real-world sight distances
+ *       at the 1 block = 1 m scale are 320 m (medium), 160 m (heavy) and 48 m (blizzard, haze
+ *       from 4 m), with fog color blending to pure white (RGB 1,1,1) in a blizzard. 48 m is
+ *       well inside the NWS blizzard criterion of visibility below 1/4 mile (402 m).</li>
  * </ul>
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by

@@ -1,68 +1,85 @@
 package com.snow.core;
 
 /**
- * Pure weather-fog math shared by the client fog hook and unit tests.
+ * Pure weather-fog math shared by the client fog hooks and unit tests.
  *
  * <p>The Snow weather tiers raise a single fog harshness value from 0 (plain snow) through 1/3
  * (medium snow) and 2/3 (heavy snow) to 1 (blizzard). The client interpolates that scalar
- * linearly across weather transitions and calls {@link #range(float, float)} each frame with the
- * current render distance in blocks (chunks * 16; at the 1 block = 1 meter Minecraft scale that
- * is also meters).</p>
+ * linearly over weather transitions and maps it through this class to fixed fog planes in
+ * world blocks. At the 1 block = 1 meter Minecraft scale these are real-world sight distances,
+ * independent of render distance (the fog hook only ever pulls the vanilla planes closer, so a
+ * shorter render distance naturally caps them):</p>
  *
- * <p>Both fog boundaries tighten as harshness rises, so each harsher weather is visibly
- * foggier:</p>
  * <ul>
- *   <li>near: 50% of the view distance at plain snow, closing to 4% in a blizzard</li>
- *   <li>far: 95% of the view distance at plain snow, closing to 38% in a blizzard</li>
+ *   <li>plain snow: 768..1024 blocks - light-snow visibility (&gt;1 km) is beyond the normal
+ *       32-chunk view, so plain snow keeps vanilla fog untouched</li>
+ *   <li>medium snow: 96..320 blocks - moderate snow visibility ~320 m</li>
+ *   <li>heavy snow: 32..160 blocks - heavy snow visibility ~160 m</li>
+ *   <li>blizzard: 4..48 blocks - severe whiteout visibility 48 m (~157 ft), well inside the US
+ *       National Weather Service blizzard criterion of visibility below 1/4 mile (402 m) and
+ *       matching the near-zero to ~100 m sight commonly reported in real blizzards</li>
  * </ul>
  *
- * <p>Calibration at the 32-chunk target view distance (512 blocks = 512 m):
- * plain snow fog ends at 486 m, medium at 390 m (~1/4 mile), heavy at 294 m and blizzard at
- * 195 m (~1/8 mile). The US National Weather Service defines a blizzard as reducing visibility
- * to below 1/4 mile (402 m) frequently; 195 m is a severe real-world blizzard whiteout inside
- * that bound at the game's 1-block-per-meter scale. Because the fractions scale with render
- * distance, a smaller 12-chunk view (192 blocks) gives proportionally dense blizzard fog ending
- * at 73 m instead of becoming useless beyond the horizon.</p>
+ * <p>Fog color also blends toward pure white as harshness rises ({@link #whiteness(float)}):
+ * 0 at plain snow, 0.35 at medium, 0.70 at heavy and 1.0 (pure white) in a blizzard, so the
+ * blizzard whiteout is a solid white wall.</p>
  */
 public final class WeatherFog {
-    /** Near fog plane as a fraction of render distance at plain snow (harshness 0). */
-    public static final float SNOW_NEAR_FRACTION = 0.50f;
-    /** Near fog plane as a fraction of render distance at full blizzard (harshness 1). */
-    public static final float BLIZZARD_NEAR_FRACTION = 0.04f;
-    /** Far fog plane as a fraction of render distance at plain snow (harshness 0). */
-    public static final float SNOW_FAR_FRACTION = 0.95f;
-    /** Far fog plane as a fraction of render distance at full blizzard (harshness 1). */
-    public static final float BLIZZARD_FAR_FRACTION = 0.38f;
-    /** Minimal view distance accepted from the caller, in blocks (one chunk). */
-    public static final float MIN_VIEW_DISTANCE_BLOCKS = 16.0f;
-
+    /** Fog harshness values for plain snow, medium, heavy and blizzard (quarters of the ramp). */
+    private static final float[] HARSHNESS = {0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f};
+    /** Fog start plane in world blocks (1 block = 1 m) at each harshness tier. */
+    private static final float[] NEAR_BLOCKS = {768.0f, 96.0f, 32.0f, 4.0f};
+    /** Fog end plane / meteorological visibility in world blocks at each harshness tier. */
+    private static final float[] FAR_BLOCKS = {1024.0f, 320.0f, 160.0f, 48.0f};
+    /** How far the fog color moves toward pure white at each harshness tier. */
+    private static final float[] WHITENESS = {0.0f, 0.35f, 0.70f, 1.0f};
+    /** Real-world NWS blizzard criterion: visibility below 1/4 mile (402 m). */
+    public static final float NWS_BLIZZARD_VISIBILITY_BLOCKS = 402.0f;
+    /** Blizzard fog visibility in blocks/meters at the 1 block = 1 m world scale. */
+    public static final float BLIZZARD_VISIBILITY_BLOCKS = 48.0f;
     /** Fog near/far planes in blocks. */
     public record Range(float nearBlocks, float farBlocks) {
     }
 
     /**
-     * Computes fog start/end distances for a weather harshness (0..1) and render distance in
-     * blocks. Invalid/out-of-range harness values are clamped; the result is always a finite
-     * range with {@code farBlocks > nearBlocks}.
+     * Returns the fog near/far planes in blocks for a weather harshness (0..1). Values between
+     * the four tier points interpolate linearly so weather transitions change fog smoothly;
+     * out-of-range or non-finite values are clamped safely.
      */
-    public static Range range(float harshness, float viewDistanceBlocks) {
-        float h = Float.isFinite(harshness) ? Math.max(0.0f, Math.min(1.0f, harshness)) : 0.0f;
-        float view = Float.isFinite(viewDistanceBlocks)
-                ? Math.max(MIN_VIEW_DISTANCE_BLOCKS, viewDistanceBlocks) : 512.0f;
-        float nearFraction = lerp(SNOW_NEAR_FRACTION, BLIZZARD_NEAR_FRACTION, h);
-        float farFraction = lerp(SNOW_FAR_FRACTION, BLIZZARD_FAR_FRACTION, h);
-        float near = view * nearFraction;
-        float far = Math.max(near + 1.0f, view * farFraction);
-        return new Range(near, far);
+    public static Range range(float harshness) {
+        float h = clampHarshness(harshness);
+        return new Range(interpolate(NEAR_BLOCKS, h), interpolate(FAR_BLOCKS, h));
     }
 
-    /** Far fog plane / meteorological visibility in blocks for the given harshness. */
-    public static float visibilityBlocks(float harshness, float viewDistanceBlocks) {
-        return range(harshness, viewDistanceBlocks).farBlocks();
+    /** Fog visibility (far plane) in blocks/meters for the given harshness. */
+    public static float visibilityBlocks(float harshness) {
+        return interpolate(FAR_BLOCKS, clampHarshness(harshness));
     }
 
-    private static float lerp(float from, float to, float t) {
-        return from + (to - from) * t;
+    /** How much the fog color blends toward pure white (0 = native biome fog, 1 = pure white). */
+    public static float whiteness(float harshness) {
+        return interpolate(WHITENESS, clampHarshness(harshness));
+    }
+
+    private static float clampHarshness(float harshness) {
+        if (!Float.isFinite(harshness)) {
+            return 0.0f;
+        }
+        return Math.max(0.0f, Math.min(1.0f, harshness));
+    }
+
+    /** Piecewise-linear interpolation through the four tier keyframes. */
+    private static float interpolate(float[] values, float h) {
+        for (int i = 0; i + 1 < HARSHNESS.length; i++) {
+            float low = HARSHNESS[i];
+            float high = HARSHNESS[i + 1];
+            if (h <= high) {
+                float t = high <= low ? 1.0f : (h - low) / (high - low);
+                t = Math.max(0.0f, Math.min(1.0f, t));
+                return values[i] + (values[i + 1] - values[i]) * t;
+            }
+        }
+        return values[values.length - 1];
     }
 
     private WeatherFog() {
