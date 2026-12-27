@@ -140,7 +140,7 @@ public final class ClientSnowWeather {
     private static double coherenceIntegralTicks;
     private static boolean virtualClockLogged;
     private static boolean fogErrorLogged;
-    private static boolean fogAppliedLogged;
+    private static SnowWeather.Kind fogLoggedKind;
     private static boolean fogColorLogged;
 
     public static SnowWeather.Kind targetKind() {
@@ -286,7 +286,7 @@ public final class ClientSnowWeather {
         lastRenderRealTicks = Double.NaN;
         virtualClockLogged = false;
         fogErrorLogged = false;
-        fogAppliedLogged = false;
+        fogLoggedKind = null;
         fogColorLogged = false;
         if (wasChanged) {
             LOGGER.info("[snow] client weather reset to snow (previous target={}, wasManaged={}) reason={}",
@@ -326,11 +326,19 @@ public final class ClientSnowWeather {
             }
             event.setNearPlaneDistance(Math.max(0.0f, near));
             event.setFarPlaneDistance(far);
-            if (!fogAppliedLogged) {
-                fogAppliedLogged = true;
-                LOGGER.info("[snow] weather fog active: harshness={} visibility={}m near={} blocks far={} blocks "
+            // CRITICAL Forge 1.20.1 quirk: ViewportEvent.RenderFog is @Cancelable and
+            // ForgeHooksClient.onFogRender only copies the modified event distances into
+            // RenderSystem.setShaderFogStart/End when post(event) returns true - i.e. when the
+            // event IS CANCELED. Without setCanceled(true) the terrain keeps vanilla fog at the
+            // render-distance border forever (which is exactly what happened before).
+            event.setCanceled(true);
+            if (Math.abs(harshness - targetKind.fogHarshness()) <= 0.0005f && fogLoggedKind != targetKind) {
+                fogLoggedKind = targetKind;
+                LOGGER.info("[snow] weather fog applied (RenderFog canceled for Forge): weather={} harshness={} "
+                                + "visibility={}m near={} blocks far={} blocks "
                                 + "(vanillaNear={} vanillaFar={}, renderDistanceChunks={})",
-                        harshness, WeatherFog.visibilityBlocks(harshness), near, far, originalNear, originalFar,
+                        targetKind.name(), harshness, WeatherFog.visibilityBlocks(harshness), near, far,
+                        originalNear, originalFar,
                         Math.max(1, minecraft.options.getEffectiveRenderDistance()));
             }
         } catch (Throwable failure) {
@@ -342,10 +350,10 @@ public final class ClientSnowWeather {
     }
 
     /**
-     * Weather fog color: blend the biome/vanilla fog color toward pure white as weather
-     * harshness rises (0% at plain snow, 35% medium, 70% heavy, 100% pure white in blizzard) so
-     * the blizzard whiteout is solid white. Smoothly interpolated over weather transitions and
-     * gated to the Snow-world overworld; underwater/other-dimension fogs stay untouched.
+     * Weather fog color: always force pure white (RGB 1,1,1) in the Snow-world overworld, in
+     * every weather tier and at any time of day, so fog is pure neutral white instead of the
+     * biome's pale blue. Gated to managed Snow worlds + overworld land; underwater and
+     * other-dimension fogs stay untouched.
      */
     @SubscribeEvent
     public static void onComputeFogColor(ViewportEvent.ComputeFogColor event) {
@@ -362,19 +370,17 @@ public final class ClientSnowWeather {
             }
             float harshness = view().fogHarshness();
             float white = WeatherFog.whiteness(harshness);
-            if (white <= 0.0001f) {
-                return;
-            }
-            float red = event.getRed() + (1.0f - event.getRed()) * white;
-            float green = event.getGreen() + (1.0f - event.getGreen()) * white;
-            float blue = event.getBlue() + (1.0f - event.getBlue()) * white;
-            event.setRed(red);
-            event.setGreen(green);
-            event.setBlue(blue);
+            float inputRed = event.getRed();
+            float inputGreen = event.getGreen();
+            float inputBlue = event.getBlue();
+            event.setRed(1.0f);
+            event.setGreen(1.0f);
+            event.setBlue(1.0f);
             if (!fogColorLogged) {
                 fogColorLogged = true;
-                LOGGER.info("[snow] weather fog color active: harshness={} whiteMix={} rgb=({}, {}, {})",
-                        harshness, white, red, green, blue);
+                LOGGER.info("[snow] weather fog color active: harshness={} whiteMix={} rgb=(1.0, 1.0, 1.0) "
+                                + "(pure white in every weather/time; input was {}, {}, {})",
+                        harshness, white, inputRed, inputGreen, inputBlue);
             }
         } catch (Throwable failure) {
             if (!fogErrorLogged) {

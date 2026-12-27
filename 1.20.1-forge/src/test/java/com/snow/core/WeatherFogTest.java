@@ -14,7 +14,7 @@ class WeatherFogTest {
         WeatherFog.Range range = WeatherFog.range(0.0f);
         assertEquals(768.0f, range.nearBlocks(), 0.01f);
         assertEquals(1024.0f, range.farBlocks(), 0.01f);
-        assertEquals(0.0f, WeatherFog.whiteness(0.0f), 0.001f);
+        assertEquals(1.0f, WeatherFog.whiteness(0.0f), 0.001f);
     }
 
     @Test
@@ -45,10 +45,12 @@ class WeatherFogTest {
     }
 
     @Test
-    void blizzardFogColorIsPureWhite() {
-        assertEquals(1.0f, WeatherFog.whiteness(1.0f), 0.0001f);
-        assertEquals(0.35f, WeatherFog.whiteness(MEDIUM), 0.0001f);
-        assertEquals(0.70f, WeatherFog.whiteness(HEAVY), 0.0001f);
+    void fogIsPureWhiteInEveryWeatherAndTime() {
+        float[] tiers = {0.0f, MEDIUM, HEAVY, 1.0f, 0.17f, 0.5f, 0.83f};
+        for (float h : tiers) {
+            assertEquals(1.0f, WeatherFog.whiteness(h), 0.0001f,
+                    "fog color must be pure white for harshness " + h);
+        }
     }
 
     @Test
@@ -72,7 +74,7 @@ class WeatherFogTest {
         WeatherFog.Range mid = WeatherFog.range(0.5f);
         assertEquals(64.0f, mid.nearBlocks(), 0.01f);
         assertEquals(240.0f, mid.farBlocks(), 0.01f);
-        assertEquals(0.525f, WeatherFog.whiteness(0.5f), 0.001f);
+        assertEquals(1.0f, WeatherFog.whiteness(0.5f), 0.001f);
 
         // Halfway between snow and medium (h = 1/6): near (768+96)/2 = 432, far (1024+320)/2 = 672.
         WeatherFog.Range low = WeatherFog.range(1.0f / 6.0f);
@@ -89,6 +91,6 @@ class WeatherFogTest {
         WeatherFog.Range nan = WeatherFog.range(Float.NaN);
         assertTrue(nan.farBlocks() > nan.nearBlocks());
         assertTrue(Float.isFinite(nan.farBlocks()));
-        assertEquals(0.0f, WeatherFog.whiteness(Float.NaN), 0.001f);
+        assertEquals(1.0f, WeatherFog.whiteness(Float.NaN), 0.001f);
     }
 }

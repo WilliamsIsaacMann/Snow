@@ -26,8 +26,9 @@ import java.util.Locale;
  *       attempts) and a very dense pure-white whiteout fog. Fog harshness rises from 0 (snow)
  *       through 1/3 (medium) and 2/3 (heavy) to 1 (blizzard); fixed real-world sight distances
  *       at the 1 block = 1 m scale are 320 m (medium), 160 m (heavy) and 48 m (blizzard, haze
- *       from 4 m), with fog color blending to pure white (RGB 1,1,1) in a blizzard. 48 m is
- *       well inside the NWS blizzard criterion of visibility below 1/4 mile (402 m).</li>
+ *       from 4 m), with fog color always pure white (RGB 1,1,1) in every weather tier and at
+ *       any world time. 48 m is well inside the NWS blizzard criterion of visibility below
+ *       1/4 mile (402 m).</li>
  * </ul>
  *
  * <p>No weather particles are spawned on the server: every weather type is rendered purely by

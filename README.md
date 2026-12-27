@@ -99,13 +99,15 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
 - **Biomes** (only these three; placed by our own `snow:forest_patch` BiomeSource
   `SnowForestBiomeSource`, which reads the humidity `vegetation` noise nudged by the `weirdness`
   noise so fields, forest and a dense old-growth spruce core form large organic patches).
-  **Large-scale forests**: the `vegetation` noise `xz_scale` is **0.35** (was 0.9), making every
-  field/forest patch roughly 2.5x larger in area; thresholds are fields < -0.20, forest
-  -0.20..0.10 and dense old-growth core >= 0.10 with edge roughness 0.14. The middle of every
-  forest patch is therefore a broad, contiguous old-growth area of tall extra-log spruces/pines
-  and large mega spruces, instead of a narrow strip. It is a custom BiomeSource rather than a
-  `multi_noise` explicit list because vanilla treats explicit multi-noise lists as experimental
-  and shows the "Experimental Features" screen on world creation.
+  **Broad open snow plains**: the `vegetation` noise `xz_scale` is **0.20** (was 0.35,
+  originally 0.9), so field/forest patches are ~1.75x larger in area than the previous pass
+  (~4.5x the original); thresholds are fields **< 0.05**, forest **0.05..0.42** and dense
+  old-growth **> 0.42** with edge roughness 0.13. Large open snow fields therefore dominate the
+  world, the forest belt is narrower/sparser and the dense old-growth core is small. Height
+  noise scales are also broader (continentalness 0.45, erosion 0.8, ridge 1.3). It is a custom
+  BiomeSource rather than a `multi_noise` explicit list because vanilla treats explicit
+  multi-noise lists as experimental and shows the "Experimental Features" screen on world
+  creation.
   - `snow:snow_fields` - large open snow fields (majority of the world) with rare lone spruces
     (`spruce_field_trees`, 90% empty chunks, 10% one vanilla-height spruce).
   - `snow:spruce_forest` - narrower mixed spruce/pine forest belt (`spruce_forest_trees`,
@@ -205,11 +207,15 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
     whited out by **48 m (~157 ft, ~1/33 mile)**, a severe real-world blizzard whiteout well
     inside the US National Weather Service blizzard criterion (visibility below 1/4 mile /
     402 m; real whiteouts are commonly near-zero to ~100 m).
-  Fog color blends toward **pure white (RGB 1,1,1)** as harshness rises: 0% white at plain snow,
-  35% medium, 70% heavy and **100% pure white in blizzard**, so a blizzard is a solid white fog
-  wall instead of pale blue distance haze. Only the overworld of a Snow world is affected
-  (`managed` weather sync); existing tighter fog effects (blindness, darkness), water fog,
-  other dimensions, normal worlds and the menu world stay untouched.
+  Fog color is **pure white (RGB 1,1,1) at every weather tier and every time of day** - plain
+  snow's vanilla distance fog is white too, not pale blue, and blizzard is a solid white wall.
+  `onRenderFog` MUST call `event.setCanceled(true)` after changing the planes: in Forge 1.20.1
+  `ViewportEvent.RenderFog` is `@Cancelable` and `ForgeHooksClient.onFogRender` only copies the
+  modified near/far distances into `RenderSystem.setShaderFogStart/End` when `post(event)`
+  returns true (the event is canceled); without cancellation the shader keeps vanilla fog only
+  at the loaded-chunk border. Only the overworld of a Snow world is affected (`managed` weather
+  sync); existing tighter fog effects (blindness, darkness), water fog, other dimensions, normal
+  worlds and the menu world stay untouched.
   **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
   only draws vertical columns around the player, which end above/below the camera, so looking
   straight up showed empty sky. In every Snow world (all four types, including plain snow) a
@@ -316,17 +322,22 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   `creature_spawn_probability: 0`, noise settings `disable_mob_generation: true`,
   `doMobSpawning` false, plus `MobSpawnEvent.SpawnPlacementCheck`/`FinalizeSpawn` and
   `EntityJoinLevelEvent` reject every mob (natural, spawner, spawn egg, dispenser, command).
-- **Pure white plants & ice-white tint**: `tools/make_white_textures.py` generates white
-  RGBA copies of grass/plant/flower/leaf/sapling textures into
-  `assets/minecraft/textures/block/`; `BlockColorsTintMixin` forces every block-colour
-  provider to pure white, then applies the ice-white tint (`SnowIceTint`), only while a Snow
-  world is active. Forcing white (rather than multiplying the vanilla colour) is required for
+- **White plants, shaded white leaves & tint**: `tools/make_white_textures.py` generates
+  `assets/minecraft/textures/block/` overrides: grass/plant/flower/mushroom/sapling textures
+  become pure white RGB 255 (alpha preserved). **Leaves** are first desaturated to black-and-
+  white using Rec.709 luminance, then blended **90% toward white**
+  (`value = gray + (255 - gray) * 0.90`), keeping ~10% of the original leaf's dark/light texture
+  shading; the vanilla leaf cutout alpha (transparent holes) is preserved and transparent
+  texels are filled white to avoid dark mipmap fringes. `BlockColorsTintMixin` forces every
+  tint provider to white while a Snow world is active: leaves (`LeavesBlock`) get a neutral
+  white `0xFFFFFF` tint so the grayscale leaf detail stays neutral white, while other tinted
+  blocks (grass, plants) get the ice-white tint (`SnowIceTint`). Forcing white is required for
   spruce/birch leaves, whose vanilla providers return hardcoded green colours
   (`FoliageColor.getEvergreenColor` / `getBirchColor`).
 - **Pale blocks** (`tools/make_pale_textures.py --client-jar /tmp/mc1201/client.jar`): every
   remaining vanilla block texture gets a **15% toward white** copy in
   `assets/minecraft/textures/block/` (alpha untouched, `.mcmeta` animated sidecars copied,
-  the pure-white plant/leaf overrides skipped). Block colour tints can only multiply, so a
+  the processed plant/leaf overrides skipped). Block colour tints can only multiply, so a
   texture pass is the only way to pale all stone/dirt/wood blocks. Like the white overrides,
   the pale textures are mod-wide assets.
 - **Dense weather textures** (`tools/make_weather_textures.py --client-jar

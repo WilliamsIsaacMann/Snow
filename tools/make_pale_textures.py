@@ -8,8 +8,9 @@ is a texture override for every `assets/minecraft/textures/block/*.png`: each RG
 blended 15% toward white (`c + (255 - c) * PALE`), alpha stays untouched. Animated texture
 `.mcmeta` sidecars are copied so animations keep working.
 
-The already pure-white grass/plant/leaf/sapling overrides from `make_white_textures.py` are
-left untouched (they are whiter than pale and should stay pure white).
+The already generated grass/plant/sapling (pure white) and leaf (desaturated then 90% white
+with original cutout/darkened leaf texture) overrides from `make_white_textures.py` are left
+untouched - they are handled by that script and must keep their white leaf treatment.
 
 The generated PNGs are committed, so CI does not need the client jar.
 Usage: python3 Snow/tools/make_pale_textures.py --client-jar /path/to/client-1.20.1.jar

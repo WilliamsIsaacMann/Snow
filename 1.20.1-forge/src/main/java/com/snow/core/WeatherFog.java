@@ -20,9 +20,9 @@ package com.snow.core;
  *       matching the near-zero to ~100 m sight commonly reported in real blizzards</li>
  * </ul>
  *
- * <p>Fog color also blends toward pure white as harshness rises ({@link #whiteness(float)}):
- * 0 at plain snow, 0.35 at medium, 0.70 at heavy and 1.0 (pure white) in a blizzard, so the
- * blizzard whiteout is a solid white wall.</p>
+ * <p>Fog color is always <b>pure white</b> in every Snow weather (plain snow, medium, heavy and
+ * blizzard) and at any time of day: {@link #whiteness(float)} is 1.0 throughout, so the fog is
+ * neutral white rather than blue-tinted and the blizzard whiteout is a solid white wall.</p>
  */
 public final class WeatherFog {
     /** Fog harshness values for plain snow, medium, heavy and blizzard (quarters of the ramp). */
@@ -31,8 +31,8 @@ public final class WeatherFog {
     private static final float[] NEAR_BLOCKS = {768.0f, 96.0f, 32.0f, 4.0f};
     /** Fog end plane / meteorological visibility in world blocks at each harshness tier. */
     private static final float[] FAR_BLOCKS = {1024.0f, 320.0f, 160.0f, 48.0f};
-    /** How far the fog color moves toward pure white at each harshness tier. */
-    private static final float[] WHITENESS = {0.0f, 0.35f, 0.70f, 1.0f};
+    /** Fog color is pure white for every weather type and time of day. */
+    public static final float PURE_WHITE = 1.0f;
     /** Real-world NWS blizzard criterion: visibility below 1/4 mile (402 m). */
     public static final float NWS_BLIZZARD_VISIBILITY_BLOCKS = 402.0f;
     /** Blizzard fog visibility in blocks/meters at the 1 block = 1 m world scale. */
@@ -56,9 +56,13 @@ public final class WeatherFog {
         return interpolate(FAR_BLOCKS, clampHarshness(harshness));
     }
 
-    /** How much the fog color blends toward pure white (0 = native biome fog, 1 = pure white). */
+    /**
+     * How much the fog color blends toward pure white: always {@link #PURE_WHITE} (1.0), for
+     * every Snow weather tier and at any world time so fog is pure white at all times.
+     */
     public static float whiteness(float harshness) {
-        return interpolate(WHITENESS, clampHarshness(harshness));
+        clampHarshness(harshness); // preserves the public validation contract; result is always white
+        return PURE_WHITE;
     }
 
     private static float clampHarshness(float harshness) {
