@@ -99,21 +99,21 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
 - **Biomes** (only these three; placed by our own `snow:forest_patch` BiomeSource
   `SnowForestBiomeSource`, which reads the humidity `vegetation` noise nudged by the `weirdness`
   noise so fields, forest and a dense old-growth spruce core form large organic patches).
-  **Broad open snow plains**: the `vegetation` noise `xz_scale` is **0.20** (was 0.35,
-  originally 0.9), so field/forest patches are ~1.75x larger in area than the previous pass
-  (~4.5x the original); thresholds are fields **< 0.05**, forest **0.05..0.42** and dense
-  old-growth **> 0.42** with edge roughness 0.13. Large open snow fields therefore dominate the
-  world, the forest belt is narrower/sparser and the dense old-growth core is small. Height
-  noise scales are also broader (continentalness 0.45, erosion 0.8, ridge 1.3). It is a custom
-  BiomeSource rather than a `multi_noise` explicit list because vanilla treats explicit
+  **Small forest islands in broad open snow plains**: the `vegetation` noise `xz_scale` is
+  **0.45** (was 0.20), so forest patches are ~2.25x smaller across (~5x smaller in area) than
+  the previous pass; thresholds are fields **< 0.20**, forest **0.20..0.42** and dense
+  old-growth **> 0.42** with edge roughness 0.13. Open snow fields are now the connected
+  majority of the world, with smaller scattered spruce/pine forest islands and smaller dense
+  old-growth cores. Height noise scales stay broad (continentalness 0.45, erosion 0.8, ridge 1.3). It is a
+  custom BiomeSource rather than a `multi_noise` explicit list because vanilla treats explicit
   multi-noise lists as experimental and shows the "Experimental Features" screen on world
   creation.
-  - `snow:snow_fields` - large open snow fields (majority of the world) with rare lone spruces
-    (`spruce_field_trees`, 90% empty chunks, 10% one vanilla-height spruce).
-  - `snow:spruce_forest` - narrower mixed spruce/pine forest belt (`spruce_forest_trees`,
-    reduced to 5/6/7 attempts per chunk, weighted average 6).
-  - `snow:dense_spruce_forest` - small old-growth core with mega spruce (`dense_spruce_forest_trees`,
-    reduced to 8/9/10 attempts per chunk, weighted average 9).
+  - `snow:snow_fields` - broad connected open snow fields (majority of the world) with rare lone
+    spruces (`spruce_field_trees`, 90% empty chunks, 10% one vanilla-height spruce).
+  - `snow:spruce_forest` - smaller scattered mixed spruce/pine forest patches
+    (`spruce_forest_trees`, reduced to 5/6/7 attempts per chunk, weighted average 6).
+  - `snow:dense_spruce_forest` - smaller dense old-growth cores with mega spruce
+    (`dense_spruce_forest_trees`, reduced to 8/9/10 attempts per chunk, weighted average 9).
   **Trees spawn on the grass block and keep vanilla heights**, varied by forest density and
   randomness (extra logs inserted at the base; denser forest = taller average tree):
   - `snow:snow_fields` - original vanilla height (`snow:spruce_0`, extra 0 logs).
@@ -256,10 +256,13 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   **Layered world snow-sheet volume (`SnowCanopyRenderer`)**: vanilla `renderSnowAndRain`
   only draws vertical columns around the player, which end above/below the camera, so looking
   straight up showed empty sky. In every Snow world (all four types, including plain snow) a
-  client-only volume now uses the same snow-sheet renderer only: **horizontal world-aligned
-  snow sheets at every world block layer** in a vertical band from **8 blocks below the
-  player's block to 14 blocks above** (layer Y = world block Y + 0.5 so no plane is coplanar
-  with block faces; layers within 0.6 blocks of the eye are omitted for near-plane comfort).
+  client-only volume now uses the same snow-sheet renderer only: **slanted world-aligned snow
+  sheets at every world block layer** in a vertical band from **8 blocks below the player's
+  block to 14 blocks above** (each layer is anchored at world block Y + 0.5 so no sheet is
+  coplanar with block faces; layers anchored within 0.6 blocks of the eye are omitted for
+  near-plane comfort). Each sheet is tilted **24 degrees from horizontal** (`CanopySlant.SLOPE
+  = 0.445`) along its own wind direction, so its flakes drift diagonally downward instead of
+  horizontally; at the camera's vertical column every layer keeps its block-layer offset.
   This includes layers at the player's level and below, not just overhead, filling the air
   around the player with layered snowfall texture. Every layer spans **all rendered areas**:
   its horizontal radius follows the client render distance
@@ -271,7 +274,9 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   moves at the **exact speed of vanilla's vertical snow animation**: vanilla scrolls the sheet
   1/512 texture-V UV per tick (= 4/512 = 1/128 blocks/tick with V = 0.25 UV/block), and the
   canopy's planar U/V mapping is 64 px per block on both axes, so 1/128 blocks/tick = the same
-  0.5 texture pixels/tick as vanilla snow (unit-tested in `CanopyDriftTest`). The previous
+  0.5 texture pixels/tick as vanilla snow (unit-tested in `CanopyDriftTest`); the 24-degree
+  slant turns that drift into a diagonal fall with a small downward vertical component
+  (`CanopySlantTest`). The previous
   0.6-1.4x speed variation around 0.0065 blocks/tick made several overhead layers visibly too
   slow; speed is now constant across all layers. Per-layer hashed phase offsets and a
   **full-circle random drift direction per layer** reproduce vanilla's per-column random
@@ -283,7 +288,7 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   the outermost horizon mesh ring alpha-fades to hide the circle edge. The volume uses the
   **same active snow sheet** as the current weather pass (vanilla, dense, blizzard sheets or
   their extra-flake overlays during a transition), the same integrated virtual clock and pass
-  opacity, the vanilla lightmap at the camera, depth testing without depth writes, and is
+  opacity, a full-bright (240,240) lightmap, depth testing without depth writes, and is
   skipped when `canSeeSky(eye)` is false so it never snows through a roof or cave ceiling. World-block layer heights use the block index + 0.5 so the layers stay aligned
   to real blocks as the player moves vertically, while the world-grid UVs keep texture flakes
   anchored to the terrain grid horizontally. The layered-sheet approach follows the

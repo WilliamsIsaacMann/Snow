@@ -43,14 +43,13 @@ top-leaf rule because they are covered fully by snow blocks. Dynamic accumulatio
 by default (`accumulationEnabled=false` in config); SnowAccumulator mirrors the same ground
 burying rule for already-generated chunks.
 
-BROAD OPEN PLAINS: the vegetation humidity noise xz_scale is 0.20 (0.35 previously, 0.9
-originally) so field/forest patches are ~4.5x larger in area than the first version and ~1.75x
-larger than the previous 0.35 pass. SnowForestBiomeSource now uses fields < 0.05,
-forest 0.05..0.42 and a small dense old-growth core above 0.42 (edge roughness 0.13): the
-majority of the world is open snow fields (rare lone spruces), forest is a narrower belt, and
-old-growth is only a small central core. Tree attempt counts per chunk are reduced too:
-forest 5-7 (avg 6, was 9), dense core 8-10 (avg 9, was 13). The terrain height noise scales
-are also lower frequency (continentalness 0.45, erosion 0.8, ridge 1.3) so the fields roll more
+SMALL FOREST ISLANDS IN BROAD PLAINS (2026-12-27): the vegetation humidity noise xz_scale is
+0.45 (higher frequency than the previous 0.20 pass, so forest patches are ~2.25x smaller across
+/ ~5x smaller in area), while SnowForestBiomeSource raises the fields threshold to 0.20 and
+the dense threshold stays 0.42 (edge roughness 0.13): open snow fields now dominate as the connected
+majority with smaller, scattered spruce forest islands and smaller dense old-growth cores. Tree
+attempt counts per chunk stay reduced: forest 5-7 (avg 6), dense core 8-10 (avg 9). The terrain
+height noise scales stay broad (continentalness 0.45, erosion 0.8, ridge 1.3) so the fields roll
 broadly.
 
 TREE HEIGHTS BY FOREST DENSITY: trees spawn on the grass block at vanilla height (no global
@@ -152,7 +151,7 @@ NOISE_ROUTER = {
     "fluid_level_spread": 0.0,
     "lava": 0.0,
     "temperature": 0.0,
-    "vegetation": noise("minecraft:vegetation", 0.20),             # broad field/forest patch humidity
+    "vegetation": noise("minecraft:vegetation", 0.45),             # smaller forest islands in broad plains
     "continents": noise("minecraft:continentalness", 0.25),
     "erosion": noise("minecraft:erosion", 0.25),
     "depth": 0.0,
@@ -330,7 +329,8 @@ def placed_trees(feature: str, distribution: list[tuple[int, int]]) -> dict:
 
 
 # Sparser forests now that the world is mostly open snow plains: forest ~5-7 attempts/chunk
-# (avg 6, was 9); dense old-growth core ~8-10 attempts/chunk (avg 9, was 13). Species/height
+# (avg 6, was 9); dense old-growth core ~8-10 attempts/chunk (avg 9, was 13). Forest patches are
+# smaller islands (vegetation xz_scale 0.45, fields < 0.20, dense > 0.42). Species/height
 # variants all keep the sapling survival check inside the selectors (see TREE_SAPLING_CHECK).
 SPRUCE_FOREST_TREES = placed_trees("snow:forest_trees", [(5, 2), (6, 4), (7, 2)])
 DENSE_SPRUCE_FOREST_TREES = placed_trees(

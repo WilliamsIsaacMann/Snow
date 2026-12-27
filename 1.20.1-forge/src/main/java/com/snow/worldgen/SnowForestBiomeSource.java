@@ -14,17 +14,17 @@ import java.util.stream.Stream;
  * humidity (vegetation) noise, nudged by the weirdness (ridge) noise so forest edges wander
  * organically instead of following a smooth contour.
  *
- * <p>Broad open plains (2026-12-27): the vegetation noise xz_scale was lowered to 0.20 (was
- * 0.35, originally 0.9), making field/forest patches roughly 1.75x larger in area than the
- * previous pass (~4.5x the original), while raising the fields threshold and lowering the
- * dense threshold shrinks forest coverage into a narrower belt with only a small old-growth
- * core, so most of the world is large open snow fields:</p>
+ * <p>Small forest islands in broad plains (2026-12-27): the vegetation noise xz_scale was
+ * raised from 0.20 to 0.45, making forest patches about 2.25x smaller across (~5x smaller in
+ * area) than the previous pass, while raising the fields threshold to 0.20 keeps open snow
+ * fields as the connected majority and shrinks forest coverage to smaller, scattered islands
+ * with smaller dense old-growth cores:</p>
  * <ul>
  *   <li>{@code forestness = humidity + 0.13 * weirdness}</li>
- *   <li>below 0.05: {@code snow:snow_fields} (large open snow plains with rare lone spruces)</li>
- *   <li>0.05 .. 0.42: {@code snow:spruce_forest} (narrower, sparser spruce/pine forest belt)</li>
- *   <li>above 0.42: {@code snow:dense_spruce_forest} (small old-growth core: taller trees and
- *       mega spruces)</li>
+ *   <li>below 0.20: {@code snow:snow_fields} (broad connected open snow plains with rare lone spruces)</li>
+ *   <li>0.20 .. 0.42: {@code snow:spruce_forest} (smaller scattered spruce/pine forest patches)</li>
+ *   <li>above 0.42: {@code snow:dense_spruce_forest} (smaller dense old-growth cores: taller
+ *       trees and mega spruces)</li>
  * </ul>
  *
  * <p>A custom BiomeSource (instead of vanilla {@code multi_noise} with an explicit biome list)
@@ -41,8 +41,8 @@ public class SnowForestBiomeSource extends BiomeSource {
     ).apply(instance, SnowForestBiomeSource::new));
 
     /** Below this forestness value a column is an open snow field; raised to make plains dominant. */
-    private static final float FIELDS_THRESHOLD = 0.05F;
-    /** At or above this forestness value a column is inside the small dense old-growth core. */
+    private static final float FIELDS_THRESHOLD = 0.20F;
+    /** At or above this forestness value a column is inside the smaller dense old-growth core. */
     private static final float DENSE_FOREST_THRESHOLD = 0.42F;
     /** Weight of the weirdness (ridge) noise in the forestness value: ragged, natural edges. */
     private static final float EDGE_ROUGHNESS = 0.13F;

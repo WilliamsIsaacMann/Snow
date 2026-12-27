@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import com.snow.core.CanopyDrift;
+import com.snow.core.CanopySlant;
 import com.snow.core.WeatherFog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -22,13 +23,17 @@ import org.slf4j.Logger;
  * exclusively from the vanilla snow-sheet renderer (no weather particles).
  *
  * <p>The first versions only placed three camera-centered planar sheets above the eye, which
- * read as a single flat cloud ceiling. This version layers horizontal snow sheets at
- * <b>every world block layer</b> in a vertical band around the player ({@code -8..+14} blocks
- * relative to the player's block Y, at block layer centers {@code blockY + 0.5} so they never
- * z-fight with block faces). Layers at and below the eye are included (only layers within
- * 0.6 blocks of the eye are skipped to avoid camera-plane artifacts), so the snow texture
- * exists at the player's level and below, not only high above; the vertical stack fills the
- * whole air volume with real layered snowfall depth.</p>
+ * read as a single flat cloud ceiling; later versions layered horizontal sheets at every block
+ * layer, which still read as "horizontal snow". This version layers <b>slanted</b> snow sheets
+ * at every world block layer in a vertical band around the player ({@code -8..+14} blocks
+ * relative to the player's block Y, anchored at block layer centers {@code blockY + 0.5} so
+ * they never z-fight with block faces). Each sheet is tilted by {@link CanopySlant#SLOPE}
+ * (24 degrees) along that layer's own wind direction, so its flakes drift diagonally downward
+ * instead of horizontally; parallel layers stay one vertical block apart everywhere. Layers at
+ * and below the eye are included (only layers anchored within 0.6 blocks of the eye are skipped
+ * to avoid camera-plane artifacts), so the snow texture exists at the player's level and
+ * below, not only high above. UVs remain planar world X/Z; the texture drift still runs at the
+ * vanilla 0.5 texture-pixel/tick speed, now turned into a diagonal fall along the slope.</p>
  *
  * <p>Each layer spans the entire loaded/rendered area around the camera: horizontal radius is
  * derived from the client render distance ({@code renderDistanceChunks * 16 * 1.5}, clamped
@@ -151,12 +156,14 @@ public final class SnowCanopyRenderer {
                 LOGGER.info("[snow] layered world snow-sheet volume active: blockLayers={} offsets=[{}..{}] "
                                 + "eyeClearance={} radius={} snowflakeRadius={} (renderDistanceChunks={}) "
                                 + "segments={} sheet={} planarWorldUV=true opaqueWhiteFlakes=true "
-                                + "perLayerRandomDrift=true vanillaSnowSpeed=true windBlocksPerTick={} "
+                                + "perLayerRandomDrift=true slanted=true slantDegrees={} slantSlope={} "
+                                + "vanillaSnowSpeed=true windBlocksPerTick={} "
                                 + "canSeeSkyGate=true fogCover=vertex-alpha fadeFraction={} fadeEnd={}m "
                                 + "at harshness={}",
                         MAX_BLOCK_OFFSET - MIN_BLOCK_OFFSET + 1, MIN_BLOCK_OFFSET, MAX_BLOCK_OFFSET,
                         MIN_EYE_CLEARANCE, radius, snowRadius, renderDistanceChunks, SEGMENTS,
-                        texture, CanopyDrift.BLOCKS_PER_TICK, WeatherFog.SNOWFLAKE_FADE_FRACTION,
+                        texture, CanopySlant.SLANT_ANGLE_DEGREES, CanopySlant.SLOPE,
+                        CanopyDrift.BLOCKS_PER_TICK, WeatherFog.SNOWFLAKE_FADE_FRACTION,
                         WeatherFog.snowflakeFadeEndBlocks(fogHarshness), fogHarshness);
             }
 
@@ -244,6 +251,8 @@ public final class SnowCanopyRenderer {
         double windBlocks = CanopyDrift.windBlocks(virtualTimeTicks);
         double driftX = windBlocks * Math.cos(windAngle);
         double driftZ = windBlocks * Math.sin(windAngle);
+        float slantCos = (float) Math.cos(windAngle);
+        float slantSin = (float) Math.sin(windAngle);
         // Planar UVs anchored to the world block grid (phase modulo one texture tile for
         // float precision). Increasing U/V shifts the texture opposite the wind direction.
         float uBase = frac(camX * (double) U_SCALE + (double) uOffset
@@ -253,25 +262,15 @@ public final class SnowCanopyRenderer {
         for (int ring = 0; ring + 1 < RING_FACTORS.length; ring++) {
             float innerRadius = snowRadius * RING_FACTORS[ring];
             float outerRadius = snowRadius * RING_FACTORS[ring + 1];
-            // Fog covers the snow: multiply ring alpha by the snowflake distance fade at this
-            // ring's actual camera distance (horizontal radius + layer height offset). The
-            // original horizon fade is evaluated against the full render-distance radius so it
-            // only shapes the outer circle when it lies inside the fog fade end.
-            float innerDistance = (float) Math.sqrt((double) innerRadius * (double) innerRadius
-                    + (double) relativeY * (double) relativeY);
-            float outerDistance = (float) Math.sqrt((double) outerRadius * (double) outerRadius
-                    + (double) relativeY * (double) relativeY);
-            float innerAlpha = horizonAlpha(innerRadius / radius) * LAYER_OPACITY
-                    * WeatherFog.snowflakeVisibility(innerDistance, fogHarshness);
-            float outerAlpha = horizonAlpha(outerRadius / radius) * LAYER_OPACITY
-                    * WeatherFog.snowflakeVisibility(outerDistance, fogHarshness);
-            if (innerAlpha <= 0.0001f && outerAlpha <= 0.0001f) {
+            float innerHorizon = horizonAlpha(innerRadius / radius) * LAYER_OPACITY;
+            float outerHorizon = horizonAlpha(outerRadius / radius) * LAYER_OPACITY;
+            if (innerHorizon <= 0.0001f && outerHorizon <= 0.0001f) {
                 continue;
             }
 
             for (int segment = 0; segment < SEGMENTS; segment++) {
-                // Local camera-relative world X/Z on this horizontal sheet; the current
-                // modelview already has the camera rotation, as in vanilla renderSnowAndRain.
+                // Local camera-relative world X/Z on this slanted sheet; the current modelview
+                // already has the camera rotation, as in vanilla renderSnowAndRain.
                 float innerX0 = COS[segment] * innerRadius;
                 float innerZ0 = SIN[segment] * innerRadius;
                 float innerX1 = COS[segment + 1] * innerRadius;
@@ -280,6 +279,26 @@ public final class SnowCanopyRenderer {
                 float outerZ0 = SIN[segment] * outerRadius;
                 float outerX1 = COS[segment + 1] * outerRadius;
                 float outerZ1 = SIN[segment + 1] * outerRadius;
+
+                // Slanted sheet: height varies along the layer's wind direction so the planar
+                // texture drift becomes a diagonal fall. Each vertex uses its own 3D camera
+                // distance for the snowflake fog fade.
+                float innerY0 = CanopySlant.planeY(relativeY, innerX0, innerZ0, slantCos, slantSin);
+                float innerY1 = CanopySlant.planeY(relativeY, innerX1, innerZ1, slantCos, slantSin);
+                float outerY0 = CanopySlant.planeY(relativeY, outerX0, outerZ0, slantCos, slantSin);
+                float outerY1 = CanopySlant.planeY(relativeY, outerX1, outerZ1, slantCos, slantSin);
+                float innerAlpha0 = innerHorizon * WeatherFog.snowflakeVisibility(
+                        distance3D(innerX0, innerY0, innerZ0), fogHarshness);
+                float innerAlpha1 = innerHorizon * WeatherFog.snowflakeVisibility(
+                        distance3D(innerX1, innerY1, innerZ1), fogHarshness);
+                float outerAlpha0 = outerHorizon * WeatherFog.snowflakeVisibility(
+                        distance3D(outerX0, outerY0, outerZ0), fogHarshness);
+                float outerAlpha1 = outerHorizon * WeatherFog.snowflakeVisibility(
+                        distance3D(outerX1, outerY1, outerZ1), fogHarshness);
+                if (innerAlpha0 <= 0.0001f && innerAlpha1 <= 0.0001f
+                        && outerAlpha0 <= 0.0001f && outerAlpha1 <= 0.0001f) {
+                    continue;
+                }
 
                 float innerU0 = uBase + innerX0 * U_SCALE;
                 float innerU1 = uBase + innerX1 * U_SCALE;
@@ -293,16 +312,22 @@ public final class SnowCanopyRenderer {
                 // Polar tessellation with planar world X/Z UVs: at the center all vertices
                 // share the same position and UV (no pole pinch/center hole/circular pattern);
                 // the two triangles of each inner quad collapse to the wedge triangle.
-                buffer.vertex(innerX0, relativeY, innerZ0).uv(innerU0, innerV0)
-                        .color(1.0f, 1.0f, 1.0f, innerAlpha).uv2(lightBlock, lightSky).endVertex();
-                buffer.vertex(innerX1, relativeY, innerZ1).uv(innerU1, innerV1)
-                        .color(1.0f, 1.0f, 1.0f, innerAlpha).uv2(lightBlock, lightSky).endVertex();
-                buffer.vertex(outerX1, relativeY, outerZ1).uv(outerU1, outerV1)
-                        .color(1.0f, 1.0f, 1.0f, outerAlpha).uv2(lightBlock, lightSky).endVertex();
-                buffer.vertex(outerX0, relativeY, outerZ0).uv(outerU0, outerV0)
-                        .color(1.0f, 1.0f, 1.0f, outerAlpha).uv2(lightBlock, lightSky).endVertex();
+                buffer.vertex(innerX0, innerY0, innerZ0).uv(innerU0, innerV0)
+                        .color(1.0f, 1.0f, 1.0f, innerAlpha0).uv2(lightBlock, lightSky).endVertex();
+                buffer.vertex(innerX1, innerY1, innerZ1).uv(innerU1, innerV1)
+                        .color(1.0f, 1.0f, 1.0f, innerAlpha1).uv2(lightBlock, lightSky).endVertex();
+                buffer.vertex(outerX1, outerY1, outerZ1).uv(outerU1, outerV1)
+                        .color(1.0f, 1.0f, 1.0f, outerAlpha1).uv2(lightBlock, lightSky).endVertex();
+                buffer.vertex(outerX0, outerY0, outerZ0).uv(outerU0, outerV0)
+                        .color(1.0f, 1.0f, 1.0f, outerAlpha0).uv2(lightBlock, lightSky).endVertex();
             }
         }
+    }
+
+    /** Euclidean camera distance of a canopy vertex, used for the snowflake fog fade. */
+    private static float distance3D(float x, float y, float z) {
+        return (float) Math.sqrt((double) x * (double) x + (double) y * (double) y
+                + (double) z * (double) z);
     }
 
     /** Original circular-mesh horizon fade at {@code factor} of the full render radius. */
