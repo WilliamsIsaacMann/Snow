@@ -201,23 +201,25 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   transition as speed and flake density:
   - plain snow: **768..1024 blocks** (light-snow visibility &gt; 1 km, beyond the 32-chunk view,
     so plain snow keeps vanilla fog unchanged);
-  - medium snow: **48..160 blocks** (moderate snow visibility ~160 m);
-  - heavy snow: **12..64 blocks** (heavy snow visibility ~64 m);
-  - blizzard: **1..16 blocks** - haze starts 1 block from the player and everything is fully
-    whited out by **16 m (~52 ft, ~1/100 mile)**, a severe real-world blizzard whiteout well
+  - medium snow: **64..220 blocks** (moderate snow visibility ~220 m);
+  - heavy snow: **16..88 blocks** (heavy snow visibility ~88 m);
+  - blizzard: **2..24 blocks** - haze starts 2 blocks from the player and everything is fully
+    whited out by **24 m (~79 ft, ~1/67 mile)**, a severe real-world blizzard whiteout well
     inside the US National Weather Service blizzard criterion (visibility below 1/4 mile /
     402 m).
   Fog color is **pure white (RGB 1,1,1) at every weather tier and every time of day** - plain
   snow's vanilla distance fog is white too, not pale blue, and blizzard is a solid white wall.
-  **Fog covers the snow particles too**: `WeatherFog.snowflakeVisibility(distance, harshness)`
-  returns an alpha multiplier (1 on the fog near plane, smoothstepping down to 0 at 80% of the
-  fog span: blizzard 1..13 blocks) and `SnowCanopyRenderer` multiplies every canopy vertex alpha
-  by it, so distant flakes dissolve into the white fog instead of drawing crisp opaque white in
-  front of fogged terrain. Vanilla weather columns get the same per-vertex alpha fade through
-  optional redirects on their `vertex`/`color` calls during a Snow weather pass (and the
-  particle shader also applies the same `FogStart`/`FogEnd`/`FogColor` white fog), so columns
-  disappear into the fog too; the canopy mesh radius is capped to the fade end (blizzard 13 m).
-  The applied log now includes `snowflakeFadeEnd=...m`.
+  **Fog covers the snow particles at distance while flakes stay strong pure white up close**:
+  `WeatherFog.snowflakeVisibility(distance, harshness)` returns an alpha multiplier that stays
+  at 1 from the fog near plane until 25% of the fog span (`snowflakeFadeStartBlocks`), then
+  smoothsteps down to 0 at 80% of the span (`snowflakeFadeEndBlocks`). In blizzard (2..24) this
+  means flakes stay fully opaque until **7.5 blocks** and fade out by **19.6 blocks** (was
+  1..13 blocks); `SnowCanopyRenderer` multiplies every canopy vertex alpha by it and caps the
+  mesh radius to the fade end. Both canopy sheets and vanilla weather columns use a
+  **full-bright lightmap (240,240)** so snow particles render strong pure white (never gray from
+  night/block light) at any time of day; vanilla columns get this via an optional `uv2`
+  redirect in `LevelRendererWeatherMixin` alongside the vertex/color fade redirects. The
+  applied log now includes `snowflakeFadeEnd=...m`.
   **Custom 3D volumetric fog all around the player** (`SnowFogVolumeRenderer` +
   `com.snow.core.VolumeFog` + new `LevelRendererFogVolumeMixin`): vanilla distance fog only
   fades terrain/particle fragments and never fills the air or sky around the camera, which still
@@ -230,7 +232,7 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   - ground, horizon, sky, falling snow and other particles. Shell radii are evenly spaced from
   the effective fog near to far planes and `VolumeFog.shellAlphas` picks each alpha from the
   smoothstep transmittance curve, so the accumulated opacity matches `WeatherFog` exactly
-  (blizzard 1..16 blocks -> 32 whiteout shells, medium 48..160, heavy 12..64). The volume
+  (blizzard 2..24 blocks -> 32 whiteout shells, medium 64..220, heavy 16..88). The volume
   strength is 0 in plain snow and ramps smoothly to 1 by half-way to medium snow, so plain snow
   keeps its accepted vanilla-like look and SNOW<->MEDIUM transitions fade the whiteout in/out
   smoothly; terrain fog shape is also set to spherical (`FogShape.SPHERE`) to match. All shells

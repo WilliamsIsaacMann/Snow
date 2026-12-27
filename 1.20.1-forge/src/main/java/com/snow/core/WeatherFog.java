@@ -13,9 +13,9 @@ package com.snow.core;
  * <ul>
  *   <li>plain snow: 768..1024 blocks - light-snow visibility (&gt;1 km) is beyond the normal
  *       32-chunk view, so plain snow keeps vanilla fog untouched</li>
- *   <li>medium snow: 48..160 blocks - moderate snow visibility ~160 m</li>
- *   <li>heavy snow: 12..64 blocks - heavy snow visibility ~64 m</li>
- *   <li>blizzard: 1..16 blocks - severe whiteout visibility 16 m (~52 ft), well inside the US
+ *   <li>medium snow: 64..220 blocks - moderate snow visibility ~220 m</li>
+ *   <li>heavy snow: 16..88 blocks - heavy snow visibility ~88 m</li>
+ *   <li>blizzard: 2..24 blocks - severe whiteout visibility 24 m (~79 ft), well inside the US
  *       National Weather Service blizzard criterion of visibility below 1/4 mile (402 m) and
  *       matching the near-zero sight of a real severe blizzard whiteout</li>
  * </ul>
@@ -24,14 +24,16 @@ package com.snow.core;
  * blizzard) and at any time of day: {@link #whiteness(float)} is 1.0 throughout, so the fog is
  * neutral white rather than blue-tinted and the blizzard whiteout is a solid white wall.</p>
  *
- * <p>Fog also <b>covers the rendered snow particles</b>: {@link #snowflakeVisibility(float, float)}
- * maps a camera distance to an alpha multiplier for snowflakes (the layered canopy flakes). It
- * starts at 1 on the fog near plane and falls along the same smoothstep curve the fog shader
- * uses to 0 at {@link #snowflakeFadeEndBlocks(float)} - 80% of the way to the fog far plane
- * (blizzard 1..13 blocks) - so flakes dissolve into the white fog instead of staying crisp and
- * opaque in front of fogged terrain. Both the layered canopy and vanilla weather columns
- * multiply their vertex alpha by this factor (columns also use the particle shader with the
- * same FogStart/FogEnd/FogColor uniforms), so all falling snow is covered by fog at distance.
+ * <p>Fog also <b>covers the rendered snow particles</b> at distance while keeping them strong
+ * and pure white up close: {@link #snowflakeVisibility(float, float)} maps a camera distance
+ * to an alpha multiplier for snowflakes (the layered canopy flakes). It stays at 1 from the fog
+ * near plane until {@link #snowflakeFadeStartBlocks(float)} (25% of the way to the fog far
+ * plane), then falls along the same smoothstep curve the fog shader uses to 0 at
+ * {@link #snowflakeFadeEndBlocks(float)} - 80% of the way to the fog far plane (blizzard
+ * 2..7.5 blocks fully opaque, fading out by 19.6 blocks) - so flakes stay strong pure white in
+ * the near/mid volume and dissolve into the fog at its edge. Both the layered canopy and
+ * vanilla weather columns multiply their vertex alpha by this factor and render with a
+ * full-bright lightmap so their pixels are strong pure white regardless of time of day.
  * In addition the client renders a camera-centered 3D volumetric white fog shell stack around
  * the player ({@code com.snow.core.VolumeFog} / {@code SnowFogVolumeRenderer}) with depth
  * testing so the fog fills the whole scene in every direction, including the sky.</p>
@@ -40,9 +42,15 @@ public final class WeatherFog {
     /** Fog harshness values for plain snow, medium, heavy and blizzard (quarters of the ramp). */
     private static final float[] HARSHNESS = {0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f};
     /** Fog start plane in world blocks (1 block = 1 m) at each harshness tier. */
-    private static final float[] NEAR_BLOCKS = {768.0f, 48.0f, 12.0f, 1.0f};
+    private static final float[] NEAR_BLOCKS = {768.0f, 64.0f, 16.0f, 2.0f};
     /** Fog end plane / meteorological visibility in world blocks at each harshness tier. */
-    private static final float[] FAR_BLOCKS = {1024.0f, 160.0f, 64.0f, 16.0f};
+    private static final float[] FAR_BLOCKS = {1024.0f, 220.0f, 88.0f, 24.0f};
+    /**
+     * Fraction of the near..far fog span at which snowflakes START fading: they stay fully
+     * opaque pure white until 25% of the span, then fade to transparent at
+     * {@link #SNOWFLAKE_FADE_FRACTION} (80%) so the flakes look strong instead of weak/gray.
+     */
+    public static final float SNOWFLAKE_FADE_START_FRACTION = 0.25f;
     /**
      * Fraction of the near..far fog span over which snowflakes fade out: they are fully covered
      * by fog at 80% of the visibility distance (before terrain itself fully disappears).
@@ -53,7 +61,7 @@ public final class WeatherFog {
     /** Real-world NWS blizzard criterion: visibility below 1/4 mile (402 m). */
     public static final float NWS_BLIZZARD_VISIBILITY_BLOCKS = 402.0f;
     /** Blizzard fog visibility in blocks/meters at the 1 block = 1 m world scale. */
-    public static final float BLIZZARD_VISIBILITY_BLOCKS = 16.0f;
+    public static final float BLIZZARD_VISIBILITY_BLOCKS = 24.0f;
     /** Fog near/far planes in blocks. */
     public record Range(float nearBlocks, float farBlocks) {
     }
@@ -73,6 +81,14 @@ public final class WeatherFog {
         return interpolate(FAR_BLOCKS, clampHarshness(harshness));
     }
 
+    /** Distance in blocks where snowflakes begin fading into the fog (still fully opaque). */
+    public static float snowflakeFadeStartBlocks(float harshness) {
+        float h = clampHarshness(harshness);
+        float near = interpolate(NEAR_BLOCKS, h);
+        float far = interpolate(FAR_BLOCKS, h);
+        return near + (far - near) * SNOWFLAKE_FADE_START_FRACTION;
+    }
+
     /** Distance in blocks where snowflakes have completely faded into the fog. */
     public static float snowflakeFadeEndBlocks(float harshness) {
         float h = clampHarshness(harshness);
@@ -82,9 +98,10 @@ public final class WeatherFog {
     }
 
     /**
-     * Alpha multiplier for a snowflake at {@code distanceBlocks} from the camera: 1 up to the
-     * fog near plane, then the inverse of the fog shader's smoothstep fog factor down to 0 at
-     * {@link #snowflakeFadeEndBlocks(float)} (and beyond). Non-finite distances fade to 0.
+     * Alpha multiplier for a snowflake at {@code distanceBlocks} from the camera: 1 from the
+     * fog near plane up to {@link #snowflakeFadeStartBlocks(float)}, then the inverse of the fog
+     * shader's smoothstep fog factor down to 0 at {@link #snowflakeFadeEndBlocks(float)} (and
+     * beyond). Non-finite distances fade to 0.
      */
     public static float snowflakeVisibility(float distanceBlocks, float harshness) {
         if (!Float.isFinite(distanceBlocks)) {
@@ -92,14 +109,16 @@ public final class WeatherFog {
         }
         float h = clampHarshness(harshness);
         float near = interpolate(NEAR_BLOCKS, h);
-        float coverFar = near + (interpolate(FAR_BLOCKS, h) - near) * SNOWFLAKE_FADE_FRACTION;
-        if (distanceBlocks <= near) {
+        float span = interpolate(FAR_BLOCKS, h) - near;
+        float fadeStart = near + span * SNOWFLAKE_FADE_START_FRACTION;
+        float coverFar = near + span * SNOWFLAKE_FADE_FRACTION;
+        if (distanceBlocks <= fadeStart) {
             return 1.0f;
         }
         if (distanceBlocks >= coverFar) {
             return 0.0f;
         }
-        float t = (distanceBlocks - near) / (coverFar - near);
+        float t = (distanceBlocks - fadeStart) / (coverFar - fadeStart);
         t = Math.max(0.0f, Math.min(1.0f, t));
         float smooth = t * t * (3.0f - 2.0f * t);
         return 1.0f - smooth;

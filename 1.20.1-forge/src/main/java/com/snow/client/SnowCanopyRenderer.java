@@ -12,7 +12,6 @@ import com.snow.core.WeatherFog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -53,10 +52,12 @@ import org.slf4j.Logger;
  *
  * <p>Fog covers the snowflakes: every vertex alpha is multiplied by
  * {@link WeatherFog#snowflakeVisibility(float, float)} for its camera distance and the current
- * weather fog harshness, and the mesh radius is capped to the fog fade end. Near flakes stay
- * fully opaque; as distance increases they fade along the fog shader's smoothstep curve to zero
- * at 80% of the fog span (blizzard 1..13 blocks), so the white fog swallows the snow instead of
- * leaving crisp white flakes in front of it. Plain snow (fog 768..1024) still spans the whole
+ * weather fog harshness, and the mesh radius is capped to the fog fade end. Flakes render with
+ * a full-bright lightmap (240,240) so every flake is strong pure white at any time of day; they
+ * stay fully opaque white until 25% into the fog span and then fade along the fog shader's
+ * smoothstep curve to zero at 80% of the span (blizzard 2..7.5 blocks opaque, fading out by
+ * 19.6 blocks), so the white fog swallows distant snow instead of leaving crisp flakes in front
+ * of it while near/mid flakes stay strong. Plain snow (fog 768..1024) still spans the whole
  * render-distance radius because its fade end is beyond the normal view.</p>
  */
 public final class SnowCanopyRenderer {
@@ -132,12 +133,10 @@ public final class SnowCanopyRenderer {
             if (!level.canSeeSky(eyePos)) {
                 return; // indoors/under roof: never draw snow layers through a ceiling
             }
-            int packedLight = LevelRenderer.getLightColor(level, eyePos);
-            int blockLight = packedLight & 0xFFFF;
-            int skyLight = (packedLight >>> 16) & 0xFFFF;
-            // Same brightness shaping vanilla snow columns use for their vertices.
-            int lightBlock = (blockLight * 3 + 240) / 4;
-            int lightSky = (skyLight * 3 + 240) / 4;
+            // Full-bright lightmap: flake pixels stay strong pure white (1,1,1) at every
+            // time of day instead of being darkened to gray by low sky/block light.
+            int lightBlock = 0xF0;
+            int lightSky = 0xF0;
             int renderDistanceChunks = Math.max(1, minecraft.options.getEffectiveRenderDistance());
             float radius = Math.max(128.0f,
                     Math.min(1024.0f, (float) renderDistanceChunks * 16.0f * 1.5f));

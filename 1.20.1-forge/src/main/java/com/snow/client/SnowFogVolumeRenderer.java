@@ -36,7 +36,9 @@ import org.slf4j.Logger;
  *   <li>The outermost shell has alpha 1 at full weather strength, forming a solid white 3D dome
  *       at the effective visibility distance around the player.</li>
  *   <li>Near flakes/terrain stay visible and haze builds smoothly toward the whiteout; plain
- *       snow (harshness 0) draws no volume shells, so its accepted vanilla-like look is kept.</li>
+ *       snow (harshness 0) draws no volume shells, so its accepted vanilla-like look is kept.
+ *       The fog is pure white; snow flakes draw strong pure white with a full-bright lightmap
+ *       and stay opaque until 25% of the fog span, so they remain visible against the haze.</li>
  *   <li>All shells are emitted into one position_color buffer in a single draw call (32 shells
  *       x 12 rings x 32 segments), and every GL/modelview state is restored in a finally block.</li>
  * </ul>

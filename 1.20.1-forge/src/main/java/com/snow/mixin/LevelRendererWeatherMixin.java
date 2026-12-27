@@ -69,7 +69,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * by {@code WeatherFog.snowflakeVisibility} for its distance and the current fog harshness, so
  * flakes dissolve into the dense white fog at distance. Vanilla weather columns get the same
  * per-vertex fog fade through optional redirects on their {@code vertex}/{@code color} calls
- * while a controlled Snow pass is running (so columns also fade to transparent into the fog).
+ * (and a full-bright lightmap redirect on {@code uv2} so columns are pure white), so columns
+ * fade to transparent into the fog at distance while looking strong pure white up close.
  * Normal worlds never enter this path at all (they receive no Snow weather sync and keep
  * untouched vanilla code); a Snow world stays managed for all four types, including plain snow
  * which keeps its original speed, texture and no-accumulation rule while gaining the volume.</p>
@@ -281,6 +282,23 @@ public abstract class LevelRendererWeatherMixin {
                     this.snow$snowflakeFogHarshness);
         }
         return consumer.color(red, green, blue, fadedAlpha);
+    }
+
+    /**
+     * Forces vanilla snow columns to a full-bright lightmap while a controlled Snow weather
+     * pass is running, so their flakes are strong pure white at any time of day instead of
+     * gray from low sky/block light. Optional (require = 0) like the other vertex redirects.
+     */
+    @Redirect(method = RENDER_WEATHER, require = 0,
+            at = @At(value = "INVOKE",
+                    target = "Lcom/mojang/blaze3d/vertex/VertexConsumer;uv2(II)"
+                            + "Lcom/mojang/blaze3d/vertex/VertexConsumer;"))
+    private VertexConsumer snow$brightenSnowflakeLight(VertexConsumer consumer,
+                                                       int blockLight, int skyLight) {
+        if (this.snow$snowflakeFogFade) {
+            return consumer.uv2(0xF0, 0xF0);
+        }
+        return consumer.uv2(blockLight, skyLight);
     }
 
     /**

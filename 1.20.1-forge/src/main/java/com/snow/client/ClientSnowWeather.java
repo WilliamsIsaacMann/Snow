@@ -319,10 +319,11 @@ public final class ClientSnowWeather {
 
     /**
      * Weather fog distances: harsher Snow weather pulls the terrain fog planes toward fixed
-     * real-world sight distances in blocks/meters (plain snow stays vanilla, medium 48..160 m,
-     * heavy 12..64 m, blizzard 1..16 m with haze starting 1 m from the eye), smoothly
+     * real-world sight distances in blocks/meters (plain snow stays vanilla, medium 64..220 m,
+     * heavy 16..88 m, blizzard 2..24 m with haze starting 2 m from the eye), smoothly
      * interpolated through the same weather transitions as speed/density. The same numbers
-     * drive the snowflake fog fade (canopy alpha reaches zero at 80% of the fog span) and the
+     * drive the snowflake fog fade (strong opaque pure white until 25% of the fog span, then
+     * fading to zero by 80%) and the
      * depth-tested 3D volumetric white fog shells around the player (SnowFogVolumeRenderer),
      * which cover ground, sky and everything else in all directions. The event uses spherical
      * fog shape for consistent 3D distances. Only the overworld of a Snow-managed world is
