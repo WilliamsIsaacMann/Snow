@@ -17,6 +17,7 @@
     "ScreenBackgroundMixin",
     "SelectionListBackgroundMixin",
     "TitleScreenMixin",
+    "WorldOpenFlowsMixin",
     "WorldTimeTraceMixin"
   ],
   "minVersion": "0.8",
