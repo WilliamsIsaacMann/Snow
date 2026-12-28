@@ -3,6 +3,7 @@ package com.snow.client;
 import com.mojang.blaze3d.shaders.FogShape;
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
+import com.snow.core.AtmosphereSky;
 import com.snow.core.WeatherFog;
 import com.snow.worldgen.SnowWeather;
 import net.minecraft.client.Minecraft;
@@ -28,9 +29,10 @@ import org.slf4j.Logger;
  * (speed 1.2, density 6 densest sheet, coherence 1 = all ground snow columns flow in the same
  * direction via a phase-continuous coherence integral so transitioning into/out of blizzard
  * never causes a super-fast slide; overhead canopy layers keep independent random drift).
- * Normal worlds are never "managed" and run completely untouched
- * vanilla code; a Snow world stays managed for every weather type (including plain snow) so
- * the overhead sky canopy is drawn everywhere in the Snow world.</p>
+ * Normal worlds are never "managed": their fog, weather visuals and 3D volume effects stay
+ * untouched vanilla (only the realistic sky/cloud/star replacement applies in gameplay
+ * overworlds); a Snow world stays managed for every weather type (including plain snow) so
+ * the overhead sky canopy and Snow weather fog are drawn everywhere in the Snow world.</p>
  *
  * <p>Transitions ramp linearly over their tick duration like vanilla rain/snow strength
  * (constant change per tick, no eased acceleration in the middle). The weather visual clock is
@@ -142,7 +144,7 @@ public final class ClientSnowWeather {
     private static boolean virtualClockLogged;
     private static boolean fogErrorLogged;
     private static SnowWeather.Kind fogLoggedKind;
-    private static boolean fogColorLogged;
+    private static SnowWeather.Kind fogColorLoggedKind;
     /**
      * Effective terrain fog planes applied this frame by the RenderFog hook (after min with the
      * vanilla/render-distance planes). The 3D volume fog shells use the same range so the
@@ -160,22 +162,27 @@ public final class ClientSnowWeather {
         return managed;
     }
 
+    /**
+     * Snowfall amount 0..1 for the current frame: the client's interpolated precipitation
+     * level. Snow worlds force precipitation (so this is 1 while snow is falling); a cleared
+     * sky gives 0, which hides the cloud deck and snow passes and shows the cloudless clear
+     * sky.
+     */
+    public static float snowfall(float partialTick) {
+        if (!managed) {
+            return 0.0f;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.level == null) {
+            return 0.0f;
+        }
+        float rain = minecraft.level.getRainLevel(partialTick);
+        return Float.isFinite(rain) ? Math.max(0.0f, Math.min(1.0f, rain)) : 0.0f;
+    }
+
     /** Current interpolated visual parameters for this frame. */
     public static View view() {
         return viewAt(System.nanoTime());
-    }
-
-    /**
-     * Fog range for the 3D volumetric fog shells: the effective near/far planes stored by the
-     * last RenderFog hook when valid, otherwise the fixed WeatherFog range for the harshness.
-     */
-    public static WeatherFog.Range volumeFogRange(float harshness) {
-        float near = appliedFogNear;
-        float far = appliedFogFar;
-        if (Float.isFinite(near) && Float.isFinite(far) && far > near) {
-            return new WeatherFog.Range(near, far);
-        }
-        return WeatherFog.range(harshness);
     }
 
     /**
@@ -308,7 +315,7 @@ public final class ClientSnowWeather {
         virtualClockLogged = false;
         fogErrorLogged = false;
         fogLoggedKind = null;
-        fogColorLogged = false;
+        fogColorLoggedKind = null;
         appliedFogNear = Float.NaN;
         appliedFogFar = Float.NaN;
         if (wasChanged) {
@@ -318,17 +325,20 @@ public final class ClientSnowWeather {
     }
 
     /**
-     * Weather fog distances: harsher Snow weather pulls the terrain fog planes toward fixed
-     * real-world sight distances in blocks/meters (plain snow stays vanilla, medium 64..220 m,
-     * heavy 16..88 m, blizzard 2..24 m with haze starting 2 m from the eye), smoothly
-     * interpolated through the same weather transitions as speed/density. The same numbers
-     * drive the snowflake fog fade (strong opaque pure white until 25% of the fog span, then
-     * fading to zero by 80%) and the
-     * depth-tested 3D volumetric white fog shells around the player (SnowFogVolumeRenderer),
-     * which cover ground, sky and everything else in all directions. The event uses spherical
-     * fog shape for consistent 3D distances. Only the overworld of a Snow-managed world is
-     * touched; normal worlds, the menu world, other dimensions and non-air fog types keep
-     * untouched vanilla fog.
+     * Real-world weather fog distances for Snow-managed overworlds, following Koschmieder /
+     * Beer-Lambert extinction ({@link WeatherFog}): visibility is 1024 m (plain snow light
+     * snow), 220 m (medium), 88 m (heavy) and 24 m (blizzard), interpolated through weather
+     * transitions and scaled by the actual snowfall amount (clear air opens to 20 km).
+     *
+     * <p>The vanilla terrain fog shader uses a linear smoothstep curve, so the planes are set to
+     * {@code near = 0} (fog builds from the camera instead of starting as a detached far band)
+     * and {@code far = 0.72 * visibility}, keeping any tighter vanilla/other-mod fog. The
+     * same extinction drives the 3D volumetric shells ({@code SnowFogVolumeRenderer}) and the
+     * snowflake fade ({@link WeatherFog#snowflakeVisibility}), and the fog color is the sky
+     * horizon color from {@link AtmosphereSky} so terrain, shells, clouds and sky converge with
+     * no visible horizon band. Only the overworld of a Snow-managed world is touched; normal
+     * worlds, the menu world, other dimensions and non-air fog types keep untouched vanilla
+     * fog distances.</p>
      */
     @SubscribeEvent
     public static void onRenderFog(ViewportEvent.RenderFog event) {
@@ -341,10 +351,12 @@ public final class ClientSnowWeather {
             if (minecraft.level == null || !Level.OVERWORLD.equals(minecraft.level.dimension())) {
                 return;
             }
+            float partialTick = (float) event.getPartialTick();
             float harshness = view().fogHarshness();
-            WeatherFog.Range range = WeatherFog.range(harshness);
+            float snowfall = snowfall(partialTick);
+            WeatherFog.Range range = WeatherFog.terrainRange(harshness, snowfall);
             // Preserve any tighter vanilla/other-mod fog (blindness, darkness, etc.); weather
-            // fog only ever pulls the planes closer.
+            // fog only ever pulls the planes closer. near = 0 makes haze start at the camera.
             float originalNear = event.getNearPlaneDistance();
             float originalFar = event.getFarPlaneDistance();
             float near = Math.min(originalNear, range.nearBlocks());
@@ -368,9 +380,12 @@ public final class ClientSnowWeather {
             if (Math.abs(harshness - targetKind.fogHarshness()) <= 0.0005f && fogLoggedKind != targetKind) {
                 fogLoggedKind = targetKind;
                 LOGGER.info("[snow] weather fog applied (RenderFog canceled for Forge): weather={} harshness={} "
-                                + "visibility={}m near={} blocks far={} blocks shape=SPHERE snowflakeFadeEnd={}m "
+                                + "snowfall={} visibility={}m near={} blocks far={} blocks shape=SPHERE "
+                                + "terrainFarFraction={} snowflakeFadeEnd={}m "
                                 + "(vanillaNear={} vanillaFar={}, renderDistanceChunks={})",
-                        targetKind.name(), harshness, WeatherFog.visibilityBlocks(harshness), near, far,
+                        targetKind.name(), harshness, snowfall,
+                        WeatherFog.effectiveVisibility(harshness, snowfall), near, far,
+                        WeatherFog.TERRAIN_FAR_FRACTION,
                         WeatherFog.snowflakeFadeEndBlocks(harshness),
                         originalNear, originalFar,
                         Math.max(1, minecraft.options.getEffectiveRenderDistance()));
@@ -384,10 +399,13 @@ public final class ClientSnowWeather {
     }
 
     /**
-     * Weather fog color: always force pure white (RGB 1,1,1) in the Snow-world overworld, in
-     * every weather tier and at any time of day, so fog is pure neutral white instead of the
-     * biome's pale blue. Gated to managed Snow worlds + overworld land; underwater and
-     * other-dimension fogs stay untouched.
+     * Weather fog color in Snow-managed overworlds: the sky horizon color from the shared
+     * atmosphere palette ({@link AtmosphereSky}) - neutral near-white by day, neutral dim gray
+     * at night, never a glowing white wall in the dark - so terrain fog, the 3D fog shells,
+     * the clouds and the sky dome all converge to the exact same horizon color and no detached
+     * white horizon band can appear. Normal worlds keep their vanilla fog color (the sky
+     * renderer uses that same color as its horizon), and underwater / other-dimension fog
+     * stays untouched.
      */
     @SubscribeEvent
     public static void onComputeFogColor(ViewportEvent.ComputeFogColor event) {
@@ -402,19 +420,26 @@ public final class ClientSnowWeather {
             if (event.getCamera() != null && event.getCamera().getFluidInCamera() != FogType.NONE) {
                 return;
             }
+            float partialTick = (float) event.getPartialTick();
             float harshness = view().fogHarshness();
-            float white = WeatherFog.whiteness(harshness);
+            float snowfall = snowfall(partialTick);
+            AtmosphereSky.SkyColors colors = AtmosphereSky.compute(harshness, snowfall,
+                    minecraft.level.getDayTime(), partialTick);
+            AtmosphereSky.RGB fog = colors.horizon();
             float inputRed = event.getRed();
             float inputGreen = event.getGreen();
             float inputBlue = event.getBlue();
-            event.setRed(1.0f);
-            event.setGreen(1.0f);
-            event.setBlue(1.0f);
-            if (!fogColorLogged) {
-                fogColorLogged = true;
-                LOGGER.info("[snow] weather fog color active: harshness={} whiteMix={} rgb=(1.0, 1.0, 1.0) "
-                                + "(pure white in every weather/time; input was {}, {}, {})",
-                        harshness, white, inputRed, inputGreen, inputBlue);
+            event.setRed(fog.r());
+            event.setGreen(fog.g());
+            event.setBlue(fog.b());
+            if (Math.abs(harshness - targetKind.fogHarshness()) <= 0.0005f
+                    && fogColorLoggedKind != targetKind) {
+                fogColorLoggedKind = targetKind;
+                LOGGER.info("[snow] weather fog color active: weather={} harshness={} snowfall={} "
+                                + "daylight={} rgb=({}, {}, {}) horizonMatchesSky=true "
+                                + "(input was {}, {}, {})",
+                        targetKind.name(), harshness, snowfall, colors.daylight(),
+                        fog.r(), fog.g(), fog.b(), inputRed, inputGreen, inputBlue);
             }
         } catch (Throwable failure) {
             if (!fogErrorLogged) {

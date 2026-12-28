@@ -4,38 +4,42 @@ package com.snow.core;
  * Pure math for the camera-centered 3D volumetric weather fog rendered by
  * {@code com.snow.client.SnowFogVolumeRenderer}.
  *
- * <p>Instead of relying only on vanilla's screen-distance fog on terrain, the Snow weather draws
- * a stack of concentric translucent white sphere shells around the camera, each depth-tested
- * against the already rendered world. A pixel whose scene depth is farther than a shell receives
- * that shell's white haze, covering ground, horizon, sky and snow particles in every direction.
- * The stack is deliberately <b>translucent</b>: the outermost shell's opacity is capped at
- * {@link #MAX_VOLUME_OPACITY} (55%) in blizzard, so the sky gets a soft white veil instead of
- * turning into a sudden solid white wall, and the volume builds linearly across the whole
- * weather transition instead of popping in.</p>
+ * <p>Instead of relying only on vanilla's distance fog on terrain, the Snow weather draws a
+ * stack of concentric translucent sphere shells around the camera, each depth-tested against
+ * the already rendered world. A pixel whose scene depth is farther than a shell receives that
+ * shell's haze, covering ground, horizon, sky, clouds and snow particles in every direction.</p>
  *
- * <p>For shell radii {@code r_i = near + (far - near) * i / SHELL_COUNT} the alpha of each shell
- * is chosen from the desired remaining transmittance {@code T_i = 1 - opacity * fogAmount(r_i)}:
- * {@code alpha_i = 1 - T_i / T_{i-1}}. The accumulated opacity at every shell radius therefore
- * equals {@code opacity * fogAmount(r)}: the smoothstep fog curve used by the fog shader scaled
- * by the weather opacity (0 in plain snow, up to {@link #MAX_VOLUME_OPACITY} in blizzard). All
- * shells are pure white, so blending order does not change the result.</p>
+ * <p>The radial opacity follows the same real-world exponential extinction as
+ * {@link WeatherFog} (Koschmieder / Beer-Lambert): raw optical fog amount
+ * {@code F(r) = 1 - exp(-beta * r)}, scaled by a translucent cap opacity. For shell radii
+ * {@code r_i} evenly spaced from near to far the remaining transmittance after shell i must be
+ * {@code T_i = 1 - cap * F(r_i)}; the per-shell alpha is therefore
+ * {@code alpha_i = 1 - T_i / T_{i-1}}. The accumulated opacity at every shell radius equals
+ * {@code cap * F(r)} exactly, so the volumetric haze thickens exponentially from the camera
+ * and reaches the cap near the visibility distance (at the Koschmieder visibility 3.912/beta
+ * the raw fog amount is 98%). All shells share the current atmospheric fog color, so
+ * blending order does not change the result.</p>
+ *
+ * <p>The stack stays translucent in every weather: the cap grows linearly with harshness from
+ * a subtle 10% light-snow veil (plain snow) through ~25% medium snow and ~40% heavy snow to
+ * the accepted 55% blizzard cap, and scales with the snowfall amount so it fades to zero in
+ * clear weather. The sky keeps its depth instead of snapping to an opaque white wall.</p>
  */
 public final class VolumeFog {
     /** Number of nested translucent sphere shells. */
     public static final int SHELL_COUNT = 32;
+    /** Subtle 10% volumetric haze for plain snow (light snow visibility veil). */
+    public static final float BASE_OPACITY = 0.10f;
     /**
-     * Soft maximum opacity of the volumetric fog stack in full blizzard: the outermost shell is
-     * translucent (never opaque), so the sky/air keeps depth and the fog does not read as a solid
-     * white wall enclosing the player. Medium/heavy/blizzard scale linearly below this cap.
+     * Soft maximum opacity of the volumetric fog stack in full blizzard: the outermost shell
+     * stays translucent (never opaque), so the sky/air keeps depth. Medium/heavy/blizzard scale
+     * linearly below this cap.
      */
     public static final float MAX_VOLUME_OPACITY = 0.55f;
 
     /**
-     * Volumetric fog strength for a weather harshness 0..1: linear (constant-rate) from 0 at
-     * plain snow to 1 at blizzard, clamped afterwards. The volume therefore fades in evenly over
-     * the whole weather transition instead of reaching full strength after the first 1/6 of the
-     * transition and snapping an opaque shell over the sky while the fog planes are still far
-     * away. Non-finite or negative harshness gives 0.
+     * Linear harshness progress 0..1 (0 = plain snow, 1 = blizzard), clamped afterwards.
+     * Non-finite or negative input gives 0. Used for transition logging and tests.
      */
     public static float strength(float harshness) {
         if (!Float.isFinite(harshness) || harshness <= 0.0f) {
@@ -45,32 +49,40 @@ public final class VolumeFog {
     }
 
     /**
-     * Overall opacity passed to {@link #shellAlphas(float, float, float)} for a weather
-     * harshness: linear {@link #strength(float)} scaled by {@link #MAX_VOLUME_OPACITY}, so plain
-     * snow draws no shells, medium is ~18%, heavy ~37% and blizzard ~55% (never fully opaque).
+     * Overall opacity cap passed to the shell alpha calculation for a weather harshness and
+     * snowfall amount: linear from {@link #BASE_OPACITY} (plain snow) up to
+     * {@link #MAX_VOLUME_OPACITY} (blizzard), multiplied by the clamped snowfall factor
+     * (0 in clear weather, 1 during snow, linear between). Plain snow is 10%, medium snow
+     * 25%, heavy snow 40%, blizzard 55%.
      */
+    public static float opacity(float harshness, float snowfall) {
+        float h = strength(harshness);
+        float snow = Float.isFinite(snowfall) ? Math.max(0.0f, Math.min(1.0f, snowfall)) : 0.0f;
+        float cap = BASE_OPACITY + (MAX_VOLUME_OPACITY - BASE_OPACITY) * h;
+        return cap * snow;
+    }
+
+    /** Convenience overload for settled snowing weather ({@code snowfall = 1}). */
     public static float opacity(float harshness) {
-        return strength(harshness) * MAX_VOLUME_OPACITY;
+        return opacity(harshness, 1.0f);
     }
 
     /**
-     * Desired fog amount at a camera distance for the sphere fog range near..far (same smoothstep
-     * curve as {@code fog.glsl linear_fog}): 0 at or before near, 1 at or beyond far.
+     * Raw exponential fog amount {@code 1 - exp(-extinction * distance)} at a distance.
+     * Returns 0 for non-finite distance, non-positive distance, or non-positive/non-finite
+     * extinction; +infinity distance gives 1.
      */
-    public static float fogAmount(float distanceBlocks, float nearBlocks, float farBlocks) {
-        if (!Float.isFinite(distanceBlocks) || !Float.isFinite(nearBlocks)
-                || !Float.isFinite(farBlocks) || farBlocks <= nearBlocks) {
+    public static float rawFogAmount(float distanceBlocks, float extinction) {
+        if (Float.isNaN(distanceBlocks) || distanceBlocks <= 0.0f) {
             return 0.0f;
         }
-        if (distanceBlocks <= nearBlocks) {
+        if (!Float.isFinite(extinction) || extinction <= 0.0f) {
             return 0.0f;
         }
-        if (distanceBlocks >= farBlocks) {
+        if (distanceBlocks == Float.POSITIVE_INFINITY) {
             return 1.0f;
         }
-        float t = (distanceBlocks - nearBlocks) / (farBlocks - nearBlocks);
-        t = Math.max(0.0f, Math.min(1.0f, t));
-        return t * t * (3.0f - 2.0f * t);
+        return (float) (1.0 - Math.exp(-(double) extinction * (double) distanceBlocks));
     }
 
     /**
@@ -92,24 +104,28 @@ public final class VolumeFog {
     }
 
     /**
-     * Per-shell vertex alphas for {@link #SHELL_COUNT} shells over near..far, scaled by the
-     * overall fog {@code strength} (clamped 0..1; pass {@link #opacity(float)} to keep the stack
-     * translucent). Each shell removes the exact fraction needed so that the product of
-     * {@code (1 - alpha_i)} through shell i equals
-     * {@code 1 - strength * fogAmount(shellRadius(i))}; with strength 0 all alphas are 0.
+     * Per-shell vertex alphas for {@link #SHELL_COUNT} shells over near..far using the
+     * exponential extinction law. {@code extinction} is beta (1/blocks, see
+     * {@link WeatherFog#extinction(float, float)}) and {@code capOpacity} is the overall
+     * translucent cap (pass {@link #opacity(float, float)}). Each shell removes the exact
+     * fraction needed so that the product of {@code (1 - alpha_i)} through shell i equals
+     * {@code 1 - capOpacity * rawFogAmount(shellRadius(i), extinction)}. With a zero cap,
+     * invalid range or non-positive extinction all alphas are 0.
      */
-    public static float[] shellAlphas(float nearBlocks, float farBlocks, float strength) {
+    public static float[] shellAlphas(float nearBlocks, float farBlocks, float extinction,
+                                      float capOpacity) {
         int count = SHELL_COUNT;
         float[] alphas = new float[count];
-        float s = Float.isFinite(strength) ? Math.max(0.0f, Math.min(1.0f, strength)) : 0.0f;
-        if (s <= 0.0f || !Float.isFinite(nearBlocks) || !Float.isFinite(farBlocks)
-                || farBlocks <= nearBlocks) {
+        float cap = Float.isFinite(capOpacity)
+                ? Math.max(0.0f, Math.min(1.0f, capOpacity)) : 0.0f;
+        if (cap <= 0.0f || !Float.isFinite(nearBlocks) || !Float.isFinite(farBlocks)
+                || farBlocks <= nearBlocks || !Float.isFinite(extinction) || extinction <= 0.0f) {
             return alphas;
         }
         float previousTransmittance = 1.0f;
         for (int i = 1; i <= count; i++) {
             float radius = shellRadius(i, count, nearBlocks, farBlocks);
-            float transmittance = 1.0f - s * fogAmount(radius, nearBlocks, farBlocks);
+            float transmittance = 1.0f - cap * rawFogAmount(radius, extinction);
             float alpha;
             if (previousTransmittance <= 1.0e-6f) {
                 alpha = transmittance <= 1.0e-6f ? 1.0f : 0.0f;

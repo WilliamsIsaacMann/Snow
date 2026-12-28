@@ -64,9 +64,9 @@ import org.slf4j.Logger;
  * weather fog harshness, and the mesh radius is capped to the fog fade end. Flakes render with
  * a full-bright lightmap (240,240) so every flake is strong pure white at any time of day; they
  * stay fully opaque white until 25% into the fog span and then fade along the fog shader's
- * smoothstep curve to zero at 80% of the span (blizzard 2..7.5 blocks opaque, fading out by
- * 19.6 blocks), so the white fog swallows distant snow instead of leaving crisp flakes in front
- * of it while near/mid flakes stay strong. Plain snow (fog 768..1024) still spans the whole
+ * smoothstep curve to zero at 80% of the span (blizzard 6.0 blocks opaque, fading out by
+ * 19.2 blocks), so the white fog swallows distant snow instead of leaving crisp flakes in front
+ * of it while near/mid flakes stay strong. Plain snow (visibility 1024) still spans the whole
  * render-distance radius because its fade end is beyond the normal view.</p>
  */
 public final class SnowCanopyRenderer {
@@ -178,7 +178,7 @@ public final class SnowCanopyRenderer {
                         texture, CanopySlant.SLANT_ANGLE_DEGREES, CanopySlant.SLOPE,
                         (float) Math.toDegrees((double) CanopySlant.SLANT_AZIMUTH_RADIANS),
                         CanopySlant.MAX_WIND_OFFSET_DEGREES,
-                        CanopyDrift.BLOCKS_PER_TICK, WeatherFog.SNOWFLAKE_FADE_FRACTION,
+                        CanopyDrift.BLOCKS_PER_TICK, WeatherFog.SNOWFLAKE_FADE_END_FRACTION,
                         WeatherFog.snowflakeFadeEndBlocks(fogHarshness), fogHarshness);
             }
 

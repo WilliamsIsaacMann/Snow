@@ -412,6 +412,60 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   snow never accumulates regardless of these values. Runtime attempt pacing is capped at 1024
   attempts/tick.
 
+## Realistic sky, weather fog and clouds (round 16)
+
+The weird white horizon line came from forcing a pure-white fog colour (`1,1,1`) while the sky
+horizon sat at vanilla blue/grey and the terrain fog planes started at `near = 460.8` and ended
+at `far = 512`: a detached white band appeared near the loaded-chunk border. Round 16 replaces
+the entire atmosphere with one physically consistent model shared by the sky dome, terrain fog,
+3D fog shells and clouds:
+
+- **Real-world fog** (`core/WeatherFog`, `core/VolumeFog`): Koschmieder / Beer-Lambert
+  extinction `beta = 3.912 / V`, transmittance `T(d) = exp(-beta * d)`. Meteorological
+  visibility `V` is 1024 m (plain/light snow), 220 m (medium), 88 m (heavy) and 24 m
+  (blizzard); clear air opens to 20 km. Terrain fog planes are `near = 0` (haze starts at the
+  camera, never a detached band) and `far = 0.72 * V`, with `FogShape.SPHERE`; the 3D volume
+  shells use the same beta and cap linearly from a 10% light-snow veil to the accepted 55%
+  blizzard veil (never an opaque white wall). Snowflakes stay pure white (`0xF0` lightmap)
+  through 25% of visibility and fade to zero by 80% (blizzard 6..19.2 blocks).
+- **Coherent atmospheric palette** (`core/AtmosphereSky`, `client/SnowPalette`): one horizon
+  colour drives `ViewportEvent.ComputeFogColor`, the sky dome horizon, the 3D fog shells and
+  the cloud dome edge, so terrain fog, clouds and sky converge with no line. Clear day =
+  Rayleigh blue zenith / pale blue haze; clear night = dark navy with full stars; snow day =
+  neutral near-white fog (`0.89-0.97`) under a darker overcast zenith; snow night = neutral
+  dim grey fog (`0.20-0.32`), never a glowing white wall. Normal overworlds keep their vanilla
+  fog colour and fog distances; the sky renderer uses their current shader fog colour as the
+  horizon so their sky and fog match too.
+- **Real Milky Way night sky** (`core/CelestialSky`, `client/SnowSkyRenderer`,
+  `mixin/LevelRendererSkyMixin`): replaces vanilla's sky, sun, moon and stars in gameplay
+  overworlds. `assets/snow/textures/environment/starmap.png` is NASA SVS Deep Star Maps 2020
+  (`starmap_2020_4k.exr`, public domain visualisation 4851), tone-mapped to 2048x1024 by
+  by `tools/make_starmap_texture.py --exr /path/to/starmap_2020_4k.exr` (the generated PNG
+  is committed, so CI needs no 34 MB EXR or ffmpeg). NASA plate-carree orientation is preserved
+  (`RA = (0.5-u)*2pi`, `Dec = (0.5-v)*pi`), mapped onto the celestial sphere at infinity for a
+  45 degrees north observer and rotated by the local sidereal angle
+  (`1.0027379` rotations per 24000-tick Minecraft solar day). Moving the player causes no
+  parallax; looking around and world time move the real Milky Way, constellations, sun and moon
+  exactly like the real sky. The sun rises due east at dayTime 0, culminates due south at 45
+  degrees at noon, sets west at 12000; the moon is opposite. Stars fade with daylight and cloud
+  cover (thin stratus gaps can still reveal the Milky Way, blizzard hides it).
+- **Realistic weather-matched cloud deck** (`client/SnowCloudRenderer`,
+  `mixin/LevelRendererCloudsMixin`): vanilla blocky clouds are cancelled in gameplay overworlds.
+  Clear weather draws **no clouds at all**. Snowfall draws procedural tileable fractal RGBA
+  cloud sheets (`tools/make_cloud_textures.py`) on a camera-centered dome inside the projection
+  far plane, with world-anchored planar UVs and wind drift: plain snow = stratus/altostratus
+  veil with thin breaks, medium = thicker stratus opacus, heavy = nimbostratus, blizzard = dense
+  storm nimbostratus plus darker, faster stratus fractus/pannus scud. Adjacent tiers crossfade
+  continuously; the lowest ~9 degrees of elevation dissolve into the exact sky/fog horizon
+  colour so overcast reaches the horizon without a hard edge or detached band.
+- **Isolation**: the title-screen menu world, other dimensions and underwater/lava views keep
+  vanilla sky, clouds, fog, snow and particles. Normal overworlds get the real sky/cloud/Milky
+  Way but keep their vanilla fog distances, weather particles and no 3D fog volume.
+- **Log markers**: `[snow] realistic sky renderer active: ...`, `[snow] realistic cloud deck
+  active: ...`, `[snow] weather fog applied (RenderFog canceled for Forge): ... shape=SPHERE`,
+  `[snow] weather fog color active: ... horizonMatchesSky=true`, `[snow] 3D volume fog settled:
+  ...`.
+
 ## Logging (mandatory convention)
 
 Logging is how this project is debugged - the agent cannot run the game, so the log is the

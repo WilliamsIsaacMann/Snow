@@ -148,6 +148,11 @@ public abstract class LevelRendererWeatherMixin {
             snow$logError("[snow] weather view hook failed - keeping vanilla snow", failure);
             return;
         }
+        if (ClientSnowWeather.isManaged() && ClientSnowWeather.snowfall(partialTicks) <= 0.001f) {
+            // Clear weather (no snow falling): let vanilla handle it - its rain level is 0, so
+            // neither snow columns nor the overhead canopy are drawn and the sky stays clear.
+            return;
+        }
         callback.cancel();
         float[] previousColor = RenderSystem.getShaderColor();
         float previousRed = previousColor[0];

@@ -27,8 +27,10 @@ public abstract class WorldTimeTraceMixin {
         try {
             Throwable trace = new Throwable("day time change");
             String caller = callerOf(trace);
-            int count = COUNTS.merge("time|" + time + "|" + caller, 1, Integer::sum);
-            if (count == 1 || count % 100 == 0) {
+            // Do NOT include `time` in the throttle key: vanilla advances it by +1
+            // every tick, so including it made every single tick a "first hit".
+            int count = COUNTS.merge("time|" + caller, 1, Integer::sum);
+            if (count == 1 || count % 1000 == 0) {
                 LOGGER.warn("[snow] dayTime trace: setDayTime({}) x{} caller={}",
                         time, count, caller, trace);
             }
