@@ -33,8 +33,8 @@ public final class AtmosphereSky {
     private static final RGB CLEAR_NIGHT_ZENITH = new RGB(0.008f, 0.012f, 0.030f);
     private static final RGB CLEAR_NIGHT_HORIZON = new RGB(0.030f, 0.040f, 0.070f);
 
-    private static final RGB SNOW_DAY_ZENITH_LIGHT = new RGB(0.62f, 0.67f, 0.73f);
-    private static final RGB SNOW_DAY_ZENITH_HEAVY = new RGB(0.34f, 0.39f, 0.45f);
+    private static final RGB SNOW_DAY_ZENITH_LIGHT = new RGB(0.66f, 0.68f, 0.71f);
+    private static final RGB SNOW_DAY_ZENITH_HEAVY = new RGB(0.36f, 0.38f, 0.41f);
     private static final RGB SNOW_DAY_FOG_LIGHT = new RGB(0.89f, 0.92f, 0.95f);
     private static final RGB SNOW_DAY_FOG_HEAVY = new RGB(0.95f, 0.96f, 0.97f);
 
