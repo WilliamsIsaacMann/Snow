@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * the client's datapacks / dynamic registries.
  *
  * <p>When a real world is opened from the world list, vanilla calls
- * {@code WorldOpenFlows.m_246486_} (WorldLoader.load) on the render thread
+ * {@code WorldOpenFlows.loadWorldDataBlocking} (WorldLoader.load) on the render thread
  * BEFORE {@code Minecraft.doWorldLoad}. During that window the old menu world's
  * integrated server is still streaming chunk packets to the client, and the
  * registry reload invalidates the palette IdMaps those packets decode against.
@@ -30,7 +30,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(WorldOpenFlows.class)
 public abstract class WorldOpenFlowsMixin {
-    @Inject(method = "m_246486_(Lnet/minecraft/server/WorldLoader$PackConfig;"
+    @Inject(method = "loadWorldDataBlocking(Lnet/minecraft/server/WorldLoader$PackConfig;"
             + "Lnet/minecraft/server/WorldLoader$WorldDataSupplier;"
             + "Lnet/minecraft/server/WorldLoader$ResultFactory;)Ljava/lang/Object;",
             at = @At("HEAD"))
