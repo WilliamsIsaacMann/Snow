@@ -308,8 +308,8 @@ public final class SnowCloudRenderer {
                                         float layerRadius, float relativeY,
                                         double camX, double camZ, float uDrift, float vDrift,
                                         float tileBlocks, AtmosphereSky.RGB color, float alpha) {
-        float cosElevation = Math.cos(elevation);
-        float sinElevation = Math.sin(elevation);
+        float cosElevation = (float) Math.cos((double) elevation);
+        float sinElevation = (float) Math.sin((double) elevation);
         float x = cosElevation * COS[segment] * layerRadius;
         float y = sinElevation * layerRadius;
         float z = cosElevation * SIN[segment] * layerRadius;
