@@ -113,7 +113,10 @@ public final class AtmosphereSky {
 
         float overcast = overcast(harshness, snowfall);
         RGB zenith = clearZenith.lerp(snowZenith, overcast);
-        RGB horizon = clearHorizon.lerp(snowFog, overcast);
+        // The horizon / fog color follows the actual snowfall amount, not the 0.82 cloud
+        // coverage: even light plain snow has a neutral near-white horizon haze, and the sky
+        // dome matches the fog color exactly with no residual blue stripe.
+        RGB horizon = clearHorizon.lerp(snowFog, snow);
 
         // Clouds: white in daylight, dim at night, slightly warm when the sun sits low.
         RGB cloudTint = CLOUD_NIGHT_TINT.lerp(CLOUD_DAY_TINT, daylight);
