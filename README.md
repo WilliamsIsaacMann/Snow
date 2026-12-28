@@ -430,41 +430,95 @@ the entire atmosphere with one physically consistent model shared by the sky dom
   through 25% of visibility and fade to zero by 80% (blizzard 6..19.2 blocks).
 - **Coherent atmospheric palette** (`core/AtmosphereSky`, `client/SnowPalette`): one horizon
   colour drives `ViewportEvent.ComputeFogColor`, the sky dome horizon, the 3D fog shells and
-  the cloud dome edge, so terrain fog, clouds and sky converge with no line. Clear day =
-  Rayleigh blue zenith / pale blue haze; clear night = dark navy with full stars; snow day =
-  neutral near-white fog (`0.89-0.97`) under a darker overcast zenith; snow night = neutral
-  dim grey fog (`0.20-0.32`), never a glowing white wall. Normal overworlds keep their vanilla
-  fog colour and fog distances; the sky renderer uses their current shader fog colour as the
-  horizon so their sky and fog match too.
+  the cloud fade, so terrain fog, clouds and sky converge with no line. Clear day = Rayleigh
+  blue zenith / pale blue haze; clear night = dark navy with full stars; snow day = neutral
+  near-white fog (`0.87,0.89,0.92` light snow .. `0.89,0.90,0.92` blizzard) whose brightness
+  follows the cloud deck of the tier under a darker overcast zenith; snow night = neutral dim
+  grey fog (`0.13..0.22`) close to the dark night cloud deck, never a glowing white band.
+  Normal overworlds keep their vanilla fog colour and fog distances; the sky renderer uses
+  their current shader fog colour as the horizon so their sky and fog match too.
 - **Real Milky Way night sky** (`core/CelestialSky`, `client/SnowSkyRenderer`,
   `mixin/LevelRendererSkyMixin`): replaces vanilla's sky, sun, moon and stars in gameplay
   overworlds. `assets/snow/textures/environment/starmap.png` is NASA SVS Deep Star Maps 2020
-  (`starmap_2020_4k.exr`, public domain visualisation 4851), tone-mapped to 2048x1024 by
-  by `tools/make_starmap_texture.py --exr /path/to/starmap_2020_4k.exr` (the generated PNG
-  is committed, so CI needs no 34 MB EXR or ffmpeg). NASA plate-carree orientation is preserved
+  (`starmap_2020_4k.exr`, public domain visualisation 4851), tone-mapped to 2048x1024
+  (gamma 0.45, gain 1.60) by `tools/make_starmap_texture.py --exr /path/to/starmap_2020_4k.exr`
+  (the generated PNG is committed, so CI needs no 34 MB EXR or ffmpeg). NASA plate-carree
+  orientation is preserved
   (`RA = (0.5-u)*2pi`, `Dec = (0.5-v)*pi`), mapped onto the celestial sphere at infinity for a
   45 degrees north observer and rotated by the local sidereal angle
   (`1.0027379` rotations per 24000-tick Minecraft solar day). Moving the player causes no
   parallax; looking around and world time move the real Milky Way, constellations, sun and moon
   exactly like the real sky. The sun rises due east at dayTime 0, culminates due south at 45
   degrees at noon, sets west at 12000; the moon is opposite. Stars fade with daylight and cloud
-  cover (thin stratus gaps can still reveal the Milky Way, blizzard hides it).
+  cover (`snowStarAttenuation`: 90% transmission at plain snow down to 8% in blizzard) and
+  the real cloud deck alpha hides or reveals it (the broken plain-snow stratocumulus deck has
+  large real gaps that reveal the bright Milky Way; heavy nimbostratus and blizzard hide it).
 - **Realistic weather-matched cloud deck** (`client/SnowCloudRenderer`,
   `mixin/LevelRendererCloudsMixin`): vanilla blocky clouds are cancelled in gameplay overworlds.
-  Clear weather draws **no clouds at all**. Snowfall draws procedural tileable fractal RGBA
-  cloud sheets (`tools/make_cloud_textures.py`) on a camera-centered dome inside the projection
-  far plane, with world-anchored planar UVs and wind drift: plain snow = stratus/altostratus
-  veil with thin breaks, medium = thicker stratus opacus, heavy = nimbostratus, blizzard = dense
-  storm nimbostratus plus darker, faster stratus fractus/pannus scud. Adjacent tiers crossfade
-  continuously; the lowest ~9 degrees of elevation dissolve into the exact sky/fog horizon
-  colour so overcast reaches the horizon without a hard edge or detached band.
+  Clear weather draws **no clouds at all**. Snowfall draws procedural tileable 1024x1024 RGBA
+  multi-band fractal cloud sheets (`tools/make_cloud_textures.py`: four band-limited noise
+  scales plus two warp levels so no single giant blob dominates) on a camera-centered dome
+  inside the projection far plane, with world-anchored planar UVs and wind drift: plain snow =
+  **broken** stratocumulus / altostratus with real open-sky gaps, medium = thicker altostratus /
+  stratus opacus, heavy = nimbostratus, blizzard = dark turbulent storm nimbostratus plus
+  darker, faster stratus fractus/pannus scud. **No visible repeating grid:** every deck is
+  composited from three copies of its sheet rotated to different azimuths (0, 49, 113 degrees),
+  scaled to different world tiles (1080, 1860, 3180 blocks - the domes are smaller than the
+  largest tile) and drifting at different speeds (0.82x, 1.00x, 1.16x); the scud adds two
+  rotated layers (720, 1310 blocks). Adjacent tiers crossfade continuously. **No horizon line:**
+  cloud vertex alpha fades smoothly to zero over the lowest 33 degrees of elevation
+  (`AtmosphereSky.cloudHorizonFade`, `CLOUD_HAZE_END_ELEVATION = 0.58 rad`) while the vertex
+  colour stays the pure cloud tint, so distant clouds dissolve gradually into the sky-dome
+  horizon/fog colour with no bright horizon-coloured fringe, no horizon-parallel edge and no
+  cloud shader fog (1.20.1 `position_tex_color` has no fog include).
+- **Menu world isolation while loading** (`menu/MenuWorldController.menuWorldBackground()`):
+  the realistic sky/cloud/palette renderers also stay off during the menu world's LOADING state
+  (not only ACTIVE), closing the ~12 s first-launch window where the menu world had been drawn
+  with the gameplay sky.
 - **Isolation**: the title-screen menu world, other dimensions and underwater/lava views keep
   vanilla sky, clouds, fog, snow and particles. Normal overworlds get the real sky/cloud/Milky
   Way but keep their vanilla fog distances, weather particles and no 3D fog volume.
+- **Sources**: Koschmieder / Beer-Lambert extinction and the 2% contrast criterion come from
+  the [Wikipedia visibility derivation](https://en.wikipedia.org/wiki/Visibility) (`xV = 3.912/bext`,
+  fog < 1 km, low stratus accompanying snow); the NWS blizzard visibility bound (400 m /
+  0.25 mi = 402 m) from [Wikipedia's blizzard definition](https://en.wikipedia.org/wiki/Blizzard)
+  citing the NWS glossary; snow cloud genera (stratus/altostratus, nimbostratus, pannus/stratus
+  fractus) follow the [WMO International Cloud Atlas](https://cloudatlas.wmo.int/en/home.html);
+  the star map is [NASA SVS Deep Star Maps 2020](https://science.nasa.gov/svs/deep-star-maps-2020/).
+  Forge `ViewportEvent` and 1.20.1 vanilla `LevelRenderer`/`FogRenderer`/core shaders were read
+  from the decompiled client/Forge jars; no third-party shader pack's source was compared.
 - **Log markers**: `[snow] realistic sky renderer active: ...`, `[snow] realistic cloud deck
-  active: ...`, `[snow] weather fog applied (RenderFog canceled for Forge): ... shape=SPHERE`,
-  `[snow] weather fog color active: ... horizonMatchesSky=true`, `[snow] 3D volume fog settled:
-  ...`.
+  active: ... compositeLayers=3 tiles=[3180, 1860, 1080] rotationsDeg=[112.9, 49.3, 0.0]
+  hazeFadeDegrees=33.2 ...`, `[snow] weather fog applied (RenderFog canceled for Forge): ...
+  shape=SPHERE`, `[snow] weather fog color active: ... horizonMatchesSky=true`,
+  `[snow] 3D volume fog settled: ...`.
+
+### Round 17 feedback fixes (2026-12-28)
+
+User feedback on round 16: "The line in the sky is still present, i dont see teh stars, and
+also, the clouds are too pattern like, like its just a grid, real clouds are not this
+organized."
+
+- **Sky line**: the round-16 cloud deck dissolved into the bright horizon colour within only
+  ~9 degrees of elevation and the fog was much brighter than the cloud deck above (heavy day
+  fog `0.95` vs nimbostratus reflectance `~0.65`; night fog `0.24-0.32` vs cloud tint
+  `0.085-0.13`), so the sky showed a pale horizon-parallel band with a visible upper edge at
+  ~9-13 degrees. Round 17 widens the fade to a 33-degree smoothstep alpha ramp with pure cloud
+  colour (no horizon tinting of the sheet) and keeps the fog/horizon brightness within ~1.3x
+  of the tier's cloud deck at day and night.
+- **Stars**: plain snow had 89% sheet coverage (near-total overcast) plus a dim star map
+  (mean luminance 0.10), so no night sky showed in Snow worlds. The plain-snow sheet is now a
+  broken stratocumulus deck (alpha>0.1 on ~51% of the sheet, combined gaps across the three
+  layers), star transmission is 90% at plain snow / 8% at blizzard, the star map is re-toned
+  brighter (mean 0.20, Milky Way clearly visible, verified in a simulated 70-degree night view)
+  and the stars remain real NASA Deep Star Maps 2020 rotated by sidereal time.
+- **Grid clouds**: the old generator produced one giant blob per 512 px tile (alpha>0.5 on
+  83.5% of stratus; 100% heavy/blizzard) tiled every 320 blocks across a 1884-block dome ->
+  visible repeating blobs. The generator now builds four band-limited multi-scale fractal
+  bands with warp + edge erosion, and the renderer composites three rotated, differently
+  scaled, differently drifting copies so no periodic pattern can form in the dome (largest
+  tile 3180 blocks > dome radius 1884 at RD32; verified with composite preview renders and a
+  full-sky simulation showing no horizon band day or night).
 
 ## Logging (mandatory convention)
 

@@ -157,6 +157,22 @@ public final class MenuWorldController {
         return state == State.ACTIVE;
     }
 
+    /**
+     * True while the title-screen menu world is still being loaded (its integrated server and
+     * client level exist, but the state has not yet flipped to ACTIVE). Only the menu world
+     * can load in this state - {@link #beforeWorldLoad} switches to FAILED before any real
+     * world starts loading - so the realistic sky/cloud renderers must treat this as menu
+     * world time too and keep the menu world fully vanilla.
+     */
+    public static boolean menuWorldLoading() {
+        return state == State.LOADING;
+    }
+
+    /** True while the menu world owns the client level (loading or active behind the title). */
+    public static boolean menuWorldBackground() {
+        return state == State.LOADING || state == State.ACTIVE;
+    }
+
     /** True once loading is over either way (the fade may start). */
     public static boolean menuWorldSettled() {
         return state == State.ACTIVE || state == State.FAILED;

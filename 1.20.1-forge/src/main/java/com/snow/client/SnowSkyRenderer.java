@@ -152,7 +152,7 @@ public final class SnowSkyRenderer {
         if (camera.getFluidInCamera() != FogType.NONE) {
             return false; // underwater / lava views keep vanilla rendering
         }
-        return !MenuWorldController.menuWorldActive();
+        return !MenuWorldController.menuWorldActive() && !MenuWorldController.menuWorldLoading();
     }
 
     /**

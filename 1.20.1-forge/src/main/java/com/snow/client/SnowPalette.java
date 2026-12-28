@@ -65,7 +65,7 @@ public final class SnowPalette {
         float snowfall = snowfall(level, partialTick);
         float harshness = harshness(level, partialTick);
         long dayTime = level == null ? 0L : level.getDayTime();
-        if (ClientSnowWeather.isManaged() && !MenuWorldController.menuWorldActive()) {
+        if (ClientSnowWeather.isManaged() && !MenuWorldController.menuWorldBackground()) {
             return AtmosphereSky.compute(harshness, snowfall, dayTime, partialTick);
         }
         if (level == null) {

@@ -62,7 +62,7 @@ class AtmosphereSkyTest {
                 "harsher snow has a darker overcast sky");
         assertTrue(luminance(blizzard.horizon()) >= luminance(snow.horizon()),
                 "blizzard keeps the brightest near-white fog");
-        assertNeutral(blizzard.horizon(), 0.03f, "blizzard fog is essentially pure white by day");
+        assertNeutral(blizzard.horizon(), 0.04f, "blizzard fog is essentially pure white by day");
     }
 
     @Test
@@ -137,7 +137,65 @@ class AtmosphereSkyTest {
         AtmosphereSky.SkyColors rain = AtmosphereSky.computeCustom(zenith, horizon,
                 new AtmosphereSky.RGB(0.6f, 0.6f, 0.6f), 0.0f, 1.0f, 18000L, 0.0f);
         assertTrue(rain.overcast() > 0.8f, "rainfall brings a cloud deck");
-        assertTrue(rain.starVisibility() < 0.8f, "rain clouds attenuate the stars");
+        assertTrue(rain.starVisibility() > 0.85f && rain.starVisibility() < 0.95f,
+                "thin plain-snow clouds keep the stars bright in their breaks (deck alpha occludes)");
+    }
+
+    @Test
+    void cloudDeckFadesWidelyIntoTheHorizonWithoutAHardBand() {
+        assertEquals(1.0f, AtmosphereSky.cloudHorizonFade(0.0f), 0.0001f,
+                "clouds are fully dissolved into the horizon at 0 degrees elevation");
+        assertEquals(1.0f, AtmosphereSky.cloudHorizonFade(-0.5f), 0.0001f);
+        assertEquals(0.0f, AtmosphereSky.cloudHorizonFade(
+                AtmosphereSky.CLOUD_HAZE_END_ELEVATION), 0.0001f,
+                "clouds reach full strength at the haze end elevation (~33 degrees)");
+        assertEquals(0.0f, AtmosphereSky.cloudHorizonFade(1.4f), 0.0001f);
+        // Wide, smooth fade: half strength near the middle of a ~33 degree band, never a step.
+        float mid = (AtmosphereSky.CLOUD_HAZE_START_ELEVATION
+                + AtmosphereSky.CLOUD_HAZE_END_ELEVATION) * 0.5f;
+        assertEquals(0.5f, AtmosphereSky.cloudHorizonFade(mid), 0.001f);
+        float previous = 1.0f;
+        for (int i = 1; i <= 40; i++) {
+            float elevation = -0.02f + 0.62f * (float) i / 40.0f;
+            float fade = AtmosphereSky.cloudHorizonFade(elevation);
+            assertTrue(fade <= previous + 0.0001f, "horizon fade must decrease monotonically");
+            previous = fade;
+            // Adjacent 1.5 degree steps change the fade gradually (no band edge).
+            float neighbour = AtmosphereSky.cloudHorizonFade(elevation + 0.026f);
+            assertTrue(previous - neighbour < 0.10f, "fade step per 1.5 degrees stays gradual");
+        }
+        assertEquals(1.0f, AtmosphereSky.cloudHorizonFade(Float.NaN), 0.0001f);
+    }
+
+    @Test
+    void snowFogStaysCloseToCloudDeckBrightnessSoNoBrightHorizonBandForms() {
+        float[] tiers = {0.0f, MEDIUM, HEAVY, 1.0f};
+        for (long time : new long[]{6000L, 18000L}) {
+            for (float h : tiers) {
+                AtmosphereSky.SkyColors colors = AtmosphereSky.compute(h, 1.0f, time, 0.0f);
+                // Sheet reflectances: light stratus ~0.88, heavy/blizzard nimbostratus ~0.70.
+                float reflectance = 0.88f - 0.18f * h;
+                float cloudDeckLum = luminance(colors.cloudTint()) * reflectance;
+                float fogLum = luminance(colors.horizon());
+                assertTrue(fogLum <= cloudDeckLum * 1.6f + 0.01f,
+                        "fog/horizon luminance must stay close to the cloud deck at h=" + h
+                                + " time=" + time + " (fog=" + fogLum
+                                + " cloudDeck=" + cloudDeckLum + ")");
+            }
+        }
+    }
+
+    @Test
+    void snowStarAttenuationKeepsMostStarsInPlainSnowAndHidesThemInBlizzards() {
+        assertEquals(0.90f, AtmosphereSky.snowStarAttenuation(0.0f), 0.001f);
+        assertEquals(0.08f, AtmosphereSky.snowStarAttenuation(1.0f), 0.001f);
+        float previous = 2.0f;
+        for (int i = 0; i <= 10; i++) {
+            float value = AtmosphereSky.snowStarAttenuation(i / 10.0f);
+            assertTrue(value < previous, "higher weather harshness attenuates more starlight");
+            previous = value;
+        }
+        assertEquals(0.90f, AtmosphereSky.snowStarAttenuation(Float.NaN), 0.001f);
     }
 
     @Test

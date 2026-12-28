@@ -14,12 +14,15 @@ package com.snow.core;
  *   <li><b>Clear night:</b> very dark navy sky with the full NASA Milky Way / star field, no
  *       clouds.</li>
  *   <li><b>Snowing day:</b> overcast gray stratus/nimbostratus sky (darker with harsher
- *       weather) and a neutral near-white fog/horizon color that matches the cloud base, so
- *       there is no pure-white stripe against a blue sky. Cloud textures are drawn on top in
- *       {@code SnowCloudRenderer}.</li>
+ *       weather) and a neutral near-white fog/horizon color whose brightness follows the cloud
+ *       deck of the current weather tier, so no pale horizon band or "line in the sky" can
+ *       form against the clouds above. Cloud textures are drawn on top in
+ *       {@code SnowCloudRenderer} and dissolve softly into this horizon color over a wide
+ *       elevation band ({@link #cloudHorizonFade(float)}).</li>
  *   <li><b>Snowing night:</b> dark neutral gray-blue overcast and dim gray fog (neutral
- *       R=G=B-ish hue, never brightly white at night); stars are attenuated and mostly hidden
- *       behind the cloud layer except through thin gaps in light snow.</li>
+ *       R=G=B-ish hue, never brightly white at night) close to the night cloud brightness;
+ *       the Milky Way is attenuated but still visible through the real gaps of the broken
+ *       light-snow cloud deck.</li>
  * </ul>
  *
  * <p>The horizon color returned here is used both as the fog color (Forge
@@ -33,19 +36,37 @@ public final class AtmosphereSky {
     private static final RGB CLEAR_NIGHT_ZENITH = new RGB(0.008f, 0.012f, 0.030f);
     private static final RGB CLEAR_NIGHT_HORIZON = new RGB(0.030f, 0.040f, 0.070f);
 
-    private static final RGB SNOW_DAY_ZENITH_LIGHT = new RGB(0.66f, 0.68f, 0.71f);
-    private static final RGB SNOW_DAY_ZENITH_HEAVY = new RGB(0.36f, 0.38f, 0.41f);
-    private static final RGB SNOW_DAY_FOG_LIGHT = new RGB(0.89f, 0.92f, 0.95f);
-    private static final RGB SNOW_DAY_FOG_HEAVY = new RGB(0.95f, 0.96f, 0.97f);
+    private static final RGB SNOW_DAY_ZENITH_LIGHT = new RGB(0.60f, 0.64f, 0.69f);
+    private static final RGB SNOW_DAY_ZENITH_HEAVY = new RGB(0.40f, 0.42f, 0.46f);
+    // The horizon = fog color follows the brightness of the cloud deck for the current weather
+    // tier (light snow clouds ~0.88 reflectance, heavy nimbostratus ~0.65). Keeping fog close
+    // to the cloud deck removes the bright horizon band that read as a "line in the sky".
+    private static final RGB SNOW_DAY_FOG_LIGHT = new RGB(0.87f, 0.89f, 0.92f);
+    private static final RGB SNOW_DAY_FOG_HEAVY = new RGB(0.89f, 0.90f, 0.92f);
 
-    private static final RGB SNOW_NIGHT_ZENITH_LIGHT = new RGB(0.085f, 0.100f, 0.130f);
-    private static final RGB SNOW_NIGHT_ZENITH_HEAVY = new RGB(0.040f, 0.048f, 0.062f);
-    private static final RGB SNOW_NIGHT_FOG_LIGHT = new RGB(0.24f, 0.27f, 0.32f);
-    private static final RGB SNOW_NIGHT_FOG_HEAVY = new RGB(0.20f, 0.22f, 0.26f);
+    // Night overcast: the fog/horizon is only slightly brighter than the dark night cloud
+    // deck (~1.25x) so night haze stays dim and neutral with no glowing band at the horizon.
+    private static final RGB SNOW_NIGHT_ZENITH_LIGHT = new RGB(0.075f, 0.090f, 0.115f);
+    private static final RGB SNOW_NIGHT_ZENITH_HEAVY = new RGB(0.040f, 0.048f, 0.060f);
+    private static final RGB SNOW_NIGHT_FOG_LIGHT = new RGB(0.16f, 0.18f, 0.22f);
+    private static final RGB SNOW_NIGHT_FOG_HEAVY = new RGB(0.13f, 0.15f, 0.18f);
 
     private static final RGB CLOUD_DAY_TINT = new RGB(1.0f, 1.0f, 1.0f);
-    private static final RGB CLOUD_NIGHT_TINT = new RGB(0.085f, 0.100f, 0.130f);
+    private static final RGB CLOUD_NIGHT_TINT = new RGB(0.12f, 0.14f, 0.17f);
     private static final RGB CLOUD_TWILIGHT_TINT = new RGB(0.85f, 0.68f, 0.58f);
+
+    /**
+     * Elevation (radians) at and above which cloud layers are fully opaque; below it their
+     * alpha fades smoothly out toward the horizon ({@link #cloudHorizonFade(float)}), so the
+     * clouds dissolve into the horizon/fog color over a wide band instead of ending in a
+     * bright fringe or a visible horizon-parallel line.
+     */
+    public static final float CLOUD_HAZE_START_ELEVATION = -0.02f;
+    public static final float CLOUD_HAZE_END_ELEVATION = 0.58f;
+    /** Star transmission factor at plain snow (h=0) before any cloud-alpha occlusion. */
+    private static final float SNOW_STAR_TRANSMISSION_LIGHT = 0.90f;
+    /** Star transmission factor at blizzard (h=1) before any cloud-alpha occlusion. */
+    private static final float SNOW_STAR_TRANSMISSION_BLIZZARD = 0.08f;
 
     /** Linear RGB triple with small interpolation helpers for pure sky math. */
     public record RGB(float r, float g, float b) {
@@ -126,9 +147,10 @@ public final class AtmosphereSky {
             cloudTint = cloudTint.lerp(CLOUD_TWILIGHT_TINT, warm);
         }
 
-        // Stars: fade with daylight and with the attenuating cloud layer (gaps in thin stratus
-        // still reveal the bright Milky Way; heavy snow/blizzard hide it).
-        float cloudAttenuation = snow * (0.25f + 0.70f * h);
+        // Stars: fade with daylight and slightly with the weather tier; the real cloud deck
+        // drawn afterwards provides the occlusion (large breaks in the broken light-snow
+        // deck reveal the bright Milky Way; heavy nimbostratus and blizzard hide it).
+        float cloudAttenuation = snow * snowStarAttenuation(h);
         float starVisibility = CelestialSky.starVisibility(dayTime, partialTick)
                 * (1.0f - cloudAttenuation);
 
@@ -153,7 +175,7 @@ public final class AtmosphereSky {
         float daylight = CelestialSky.daylight(dayTime, partialTick);
         double[] sun = CelestialSky.sunDirection(dayTime, partialTick);
         double[] moon = CelestialSky.moonDirection(dayTime, partialTick);
-        float cloudAttenuation = snow * (0.25f + 0.70f * h);
+        float cloudAttenuation = snow * snowStarAttenuation(h);
         float starVisibility = CelestialSky.starVisibility(dayTime, partialTick)
                 * (1.0f - cloudAttenuation);
         return new SkyColors(safeColor(zenith), safeColor(horizon), safeColor(cloudTint),
@@ -192,6 +214,34 @@ public final class AtmosphereSky {
     /** Sky color for a view direction: horizon at the horizon, zenith overhead. */
     public static RGB skyColor(SkyColors colors, float directionY) {
         return colors.horizon().lerp(colors.zenith(), skyGradient(directionY));
+    }
+
+    /**
+     * Fraction by which cloud layers are faded toward invisibility at a view elevation
+     * (radians): 1 at/below the horizon (clouds seamlessly merge into the horizon/fog color),
+     * smoothly falling to 0 at {@link #CLOUD_HAZE_END_ELEVATION} (~33 degrees). Because the
+     * fade is wide and smooth, the cloud deck has no horizon-parallel edge or bright band.
+     */
+    public static float cloudHorizonFade(float elevation) {
+        if (!Float.isFinite(elevation)) {
+            return 1.0f;
+        }
+        float span = CLOUD_HAZE_END_ELEVATION - CLOUD_HAZE_START_ELEVATION;
+        float t = clamp01((elevation - CLOUD_HAZE_START_ELEVATION) / span);
+        float smooth = t * t * (3.0f - 2.0f * t);
+        return 1.0f - smooth;
+    }
+
+    /**
+     * Star-light transmission factor lost to the snow weather tier alone (0 at clear weather,
+     * up to {@link #SNOW_STAR_TRANSMISSION_LIGHT} at plain snow and
+     * {@link #SNOW_STAR_TRANSMISSION_BLIZZARD} at blizzard). The visible cloud deck provides
+     * the actual occlusion; light snow keeps 90% of the star field in its gaps.
+     */
+    public static float snowStarAttenuation(float harshness) {
+        float h = clampHarshness(harshness);
+        return SNOW_STAR_TRANSMISSION_LIGHT
+                + (SNOW_STAR_TRANSMISSION_BLIZZARD - SNOW_STAR_TRANSMISSION_LIGHT) * h;
     }
 
     private static float clampHarshness(float harshness) {

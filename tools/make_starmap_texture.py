@@ -7,8 +7,9 @@ Source (public domain, NASA Scientific Visualization Studio, visualization 4851,
   https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004800/a004851/starmap_2020_4k.exr
 
 The 4k EXR is an HDR linear openexr; this script decodes it with ffmpeg to an 8-bit RGB
-image, applies a tone curve (gamma 0.5, gain 1.15) so the real Milky Way / star colours read
-well after Minecraft's additive blend, and downscales to 2048x1024 PNG for the sky dome.
+image, applies a tone curve (gamma 0.45, gain 1.60) so the real Milky Way band and individual
+stars read clearly after Minecraft's additive blend over the dark night sky - even through the
+breaks in light-snow clouds - and downscales to 2048x1024 PNG for the sky dome.
 
 The NASA map is a plate carree (equirectangular) map in celestial ICRF/J2000 coordinates,
 centered at 0h right ascension with RA increasing to the LEFT and declination +90 at the top.
@@ -35,8 +36,8 @@ OUT_PATH = (
     / "textures" / "environment" / "starmap.png"
 )
 OUT_SIZE = (2048, 1024)
-GAMMA = 0.5
-GAIN = 1.15
+GAMMA = 0.45
+GAIN = 1.60
 
 
 def main() -> None:
