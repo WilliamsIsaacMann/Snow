@@ -450,7 +450,7 @@ the entire atmosphere with one physically consistent model shared by the sky dom
   parallax; looking around and world time move the real Milky Way, constellations, sun and moon
   exactly like the real sky. The sun rises due east at dayTime 0, culminates due south at 45
   degrees at noon, sets west at 12000; the moon is opposite. Stars fade with daylight and cloud
-  cover (`snowStarAttenuation`: 90% transmission at plain snow down to 8% in blizzard) and
+  cover (`snowStarTransmission`: 90% transmission at plain snow down to 8% in blizzard) and
   the real cloud deck alpha hides or reveals it (the broken plain-snow stratocumulus deck has
   large real gaps that reveal the bright Milky Way; heavy nimbostratus and blizzard hide it).
 - **Realistic weather-matched cloud deck** (`client/SnowCloudRenderer`,

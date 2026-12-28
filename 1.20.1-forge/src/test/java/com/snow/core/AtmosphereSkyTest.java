@@ -186,16 +186,16 @@ class AtmosphereSkyTest {
     }
 
     @Test
-    void snowStarAttenuationKeepsMostStarsInPlainSnowAndHidesThemInBlizzards() {
-        assertEquals(0.90f, AtmosphereSky.snowStarAttenuation(0.0f), 0.001f);
-        assertEquals(0.08f, AtmosphereSky.snowStarAttenuation(1.0f), 0.001f);
+    void snowStarTransmissionKeepsMostStarsInPlainSnowAndHidesThemInBlizzards() {
+        assertEquals(0.90f, AtmosphereSky.snowStarTransmission(0.0f), 0.001f);
+        assertEquals(0.08f, AtmosphereSky.snowStarTransmission(1.0f), 0.001f);
         float previous = 2.0f;
         for (int i = 0; i <= 10; i++) {
-            float value = AtmosphereSky.snowStarAttenuation(i / 10.0f);
-            assertTrue(value < previous, "higher weather harshness attenuates more starlight");
+            float value = AtmosphereSky.snowStarTransmission(i / 10.0f);
+            assertTrue(value < previous, "higher weather harshness transmits less starlight");
             previous = value;
         }
-        assertEquals(0.90f, AtmosphereSky.snowStarAttenuation(Float.NaN), 0.001f);
+        assertEquals(0.90f, AtmosphereSky.snowStarTransmission(Float.NaN), 0.001f);
     }
 
     @Test

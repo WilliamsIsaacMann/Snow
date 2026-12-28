@@ -36,8 +36,8 @@ public final class AtmosphereSky {
     private static final RGB CLEAR_NIGHT_ZENITH = new RGB(0.008f, 0.012f, 0.030f);
     private static final RGB CLEAR_NIGHT_HORIZON = new RGB(0.030f, 0.040f, 0.070f);
 
-    private static final RGB SNOW_DAY_ZENITH_LIGHT = new RGB(0.60f, 0.64f, 0.69f);
-    private static final RGB SNOW_DAY_ZENITH_HEAVY = new RGB(0.40f, 0.42f, 0.46f);
+    private static final RGB SNOW_DAY_ZENITH_LIGHT = new RGB(0.68f, 0.70f, 0.72f);
+    private static final RGB SNOW_DAY_ZENITH_HEAVY = new RGB(0.48f, 0.50f, 0.53f);
     // The horizon = fog color follows the brightness of the cloud deck for the current weather
     // tier (light snow clouds ~0.88 reflectance, heavy nimbostratus ~0.65). Keeping fog close
     // to the cloud deck removes the bright horizon band that read as a "line in the sky".
@@ -61,7 +61,7 @@ public final class AtmosphereSky {
      * clouds dissolve into the horizon/fog color over a wide band instead of ending in a
      * bright fringe or a visible horizon-parallel line.
      */
-    public static final float CLOUD_HAZE_START_ELEVATION = -0.02f;
+    public static final float CLOUD_HAZE_START_ELEVATION = 0.0f;
     public static final float CLOUD_HAZE_END_ELEVATION = 0.58f;
     /** Star transmission factor at plain snow (h=0) before any cloud-alpha occlusion. */
     private static final float SNOW_STAR_TRANSMISSION_LIGHT = 0.90f;
@@ -150,7 +150,7 @@ public final class AtmosphereSky {
         // Stars: fade with daylight and slightly with the weather tier; the real cloud deck
         // drawn afterwards provides the occlusion (large breaks in the broken light-snow
         // deck reveal the bright Milky Way; heavy nimbostratus and blizzard hide it).
-        float cloudAttenuation = snow * snowStarAttenuation(h);
+        float cloudAttenuation = snow * (1.0f - snowStarTransmission(h));
         float starVisibility = CelestialSky.starVisibility(dayTime, partialTick)
                 * (1.0f - cloudAttenuation);
 
@@ -175,7 +175,7 @@ public final class AtmosphereSky {
         float daylight = CelestialSky.daylight(dayTime, partialTick);
         double[] sun = CelestialSky.sunDirection(dayTime, partialTick);
         double[] moon = CelestialSky.moonDirection(dayTime, partialTick);
-        float cloudAttenuation = snow * snowStarAttenuation(h);
+        float cloudAttenuation = snow * (1.0f - snowStarTransmission(h));
         float starVisibility = CelestialSky.starVisibility(dayTime, partialTick)
                 * (1.0f - cloudAttenuation);
         return new SkyColors(safeColor(zenith), safeColor(horizon), safeColor(cloudTint),
@@ -233,12 +233,13 @@ public final class AtmosphereSky {
     }
 
     /**
-     * Star-light transmission factor lost to the snow weather tier alone (0 at clear weather,
-     * up to {@link #SNOW_STAR_TRANSMISSION_LIGHT} at plain snow and
-     * {@link #SNOW_STAR_TRANSMISSION_BLIZZARD} at blizzard). The visible cloud deck provides
-     * the actual occlusion; light snow keeps 90% of the star field in its gaps.
+     * Star-light transmission factor across the snow weather tiers (ignoring cloud-alpha
+     * occlusion): {@link #SNOW_STAR_TRANSMISSION_LIGHT} (0.90) at plain snow falling linearly
+     * to {@link #SNOW_STAR_TRANSMISSION_BLIZZARD} (0.08) at blizzard. The visible cloud deck
+     * drawn afterwards provides the real occlusion, so light snow keeps 90% of the star field
+     * in its gaps while blizzard hides it.
      */
-    public static float snowStarAttenuation(float harshness) {
+    public static float snowStarTransmission(float harshness) {
         float h = clampHarshness(harshness);
         return SNOW_STAR_TRANSMISSION_LIGHT
                 + (SNOW_STAR_TRANSMISSION_BLIZZARD - SNOW_STAR_TRANSMISSION_LIGHT) * h;
