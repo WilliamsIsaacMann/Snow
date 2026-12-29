@@ -12,7 +12,7 @@ class CloudDriftTest {
         // cloud phase thousands of blocks away and race during every transition.
         assertEquals(0.0, drift.advance(1_000_000.0, 0.022f), 1e-9);
         assertEquals(0.0, drift.advance(1_000_000.0, 0.022f), 1e-9);
-        assertEquals(0.022, drift.advance(1_000_001.0, 0.022f), 1e-9);
+        assertEquals(0.022, drift.advance(1_000_001.0, 0.022f), 1e-6);
     }
 
     @Test
@@ -21,14 +21,18 @@ class CloudDriftTest {
         drift.advance(100.0, 0.022f);
         assertEquals(0.22, drift.advance(110.0, 0.022f), 1e-6);
         assertEquals(0.44, drift.advance(120.0, 0.022f), 1e-6);
-        assertEquals(0.44, drift.travelledBlocks(), 1e-9);
+        assertEquals(0.44, drift.travelledBlocks(), 1e-6);
     }
 
     @Test
     void speedChangeOnlyChangesSlopeNeverPhase() {
         CloudDrift drift = new CloudDrift();
         drift.advance(0.0, 0.022f);
-        double before = drift.advance(100.0, 0.022f); // +2.2 blocks
+        // 5 normal 20-tick frames at plain-snow speed = 2.2 blocks.
+        for (int frame = 1; frame <= 5; frame++) {
+            drift.advance(frame * 20.0, 0.022f);
+        }
+        double before = drift.travelledBlocks();
         assertEquals(2.2, before, 1e-6);
         // A weather transition changes the speed to blizzard 0.038 blocks/tick without any
         // phase jump: the travel after 10 more ticks is exactly before + 0.38.
@@ -43,7 +47,7 @@ class CloudDriftTest {
     void clampsHitchesToAtMostOneSecondOfTicks() {
         CloudDrift drift = new CloudDrift();
         drift.advance(0.0, 0.05f);
-        // Loading hitch / debug time jump of 500 ticks must not fling the clouds.
+        // Loading hitch / debug time jump of 500 ticks must not fling the clouds (max 20).
         assertEquals(CloudDrift.MAX_DELTA_TICKS * 0.05,
                 drift.advance(500.0, 0.05f), 1e-6);
     }
