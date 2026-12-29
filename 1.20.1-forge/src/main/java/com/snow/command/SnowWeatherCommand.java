@@ -52,6 +52,7 @@ public final class SnowWeatherCommand {
                 + current.density() + "x, flowCoherence=" + current.flowCoherence()
                 + ", fogHarshness=" + current.fogHarshness()
                 + ", snowfall=" + current.snowfall()
+                + ", fairWeatherClouds=" + current.fairWeather()
                 + ", accumulation=" + (interval > 0 ? "every " + interval + " ticks" : "never")
                 + (remaining > 0 ? ", transitioning (" + remaining + " ticks remaining)" : "")), false);
         return 1;

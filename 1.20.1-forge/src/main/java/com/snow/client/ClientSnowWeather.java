@@ -66,20 +66,22 @@ public final class ClientSnowWeather {
 
     /** Immutable visual parameters of the currently rendered weather. */
     public static final class View {
-        private static final View PLAIN = new View(1.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+        private static final View PLAIN = new View(1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
         private final float speed;
         private final float density;
         private final float coherence;
         private final float fogHarshness;
         private final float snowfall;
+        private final float fairWeather;
 
         private View(float speed, float density, float coherence, float fogHarshness,
-                     float snowfall) {
+                     float snowfall, float fairWeather) {
             this.speed = speed;
             this.density = density;
             this.coherence = coherence;
             this.fogHarshness = fogHarshness;
             this.snowfall = snowfall;
+            this.fairWeather = fairWeather;
         }
 
         public static View of(SnowWeather.Kind kind) {
@@ -87,7 +89,7 @@ public final class ClientSnowWeather {
                 return PLAIN;
             }
             return new View(kind.speedMultiplier(), kind.density(), kind.flowCoherence(),
-                    kind.fogHarshness(), kind.snowfall());
+                    kind.fogHarshness(), kind.snowfall(), kind.fairWeather());
         }
 
         public float speed() {
@@ -117,6 +119,15 @@ public final class ClientSnowWeather {
             return this.snowfall;
         }
 
+        /**
+         * Fair-weather cloud factor 0..1: 1 in the clear weather state (sparse fair-weather
+         * clouds still drift across the blue sky / star field), 0 while snowing (full stratus,
+         * altostratus, nimbostratus or blizzard deck). Interpolated across transitions.
+         */
+        public float fairWeather() {
+            return this.fairWeather;
+        }
+
         public boolean isVanilla() {
             return this.speed <= 1.0001f && this.density <= 1.0001f && this.coherence <= 0.0001f;
         }
@@ -128,7 +139,8 @@ public final class ClientSnowWeather {
                     from.density + (to.density - from.density) * f,
                     from.coherence + (to.coherence - from.coherence) * f,
                     from.fogHarshness + (to.fogHarshness - from.fogHarshness) * f,
-                    from.snowfall + (to.snowfall - from.snowfall) * f);
+                    from.snowfall + (to.snowfall - from.snowfall) * f,
+                    from.fairWeather + (to.fairWeather - from.fairWeather) * f);
         }
     }
 
@@ -193,6 +205,20 @@ public final class ClientSnowWeather {
         }
         float snow = view().snowfall();
         return Float.isFinite(snow) ? Math.max(0.0f, Math.min(1.0f, snow)) : 0.0f;
+    }
+
+    /**
+     * Fair-weather cloud factor 0..1 for the current frame in a Snow-managed world: 1 in the
+     * clear weather state (sparse fair-weather clouds remain, so the blue day / starry night
+     * is never an empty sky and clouds keep drifting past), 0 while snowing; interpolated
+     * linearly over weather transitions.
+     */
+    public static float fairWeather() {
+        if (!managed) {
+            return 0.0f;
+        }
+        float fair = view().fairWeather();
+        return Float.isFinite(fair) ? Math.max(0.0f, Math.min(1.0f, fair)) : 0.0f;
     }
 
     /** Current interpolated visual parameters for this frame. */
@@ -296,21 +322,24 @@ public final class ClientSnowWeather {
             transitionStartNanos = now;
             transitionDurationNanos = 0L;
             LOGGER.info("[snow] client weather synced immediately: {} ({}), speed={}x, density={}, "
-                            + "flowCoherence={}, fogHarshness={}, snowfall={}, overheadCanopy=true",
+                            + "flowCoherence={}, fogHarshness={}, snowfall={}, fairWeather={}, "
+                            + "overheadCanopy=true",
                     next.displayName(), next.name(), destination.speed(), destination.density(),
-                    destination.coherence(), destination.fogHarshness(), destination.snowfall());
+                    destination.coherence(), destination.fogHarshness(), destination.snowfall(),
+                    destination.fairWeather());
         } else {
             from = current;
             to = destination;
             transitionStartNanos = now;
             transitionDurationNanos = (long) transitionTicks * NANOS_PER_TICK;
             LOGGER.info("[snow] client weather transitioning -> {} ({}), ticks={}, from(speed={}x, "
-                            + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}) to(speed={}x, "
-                            + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}), overheadCanopy=true",
+                            + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}, fairWeather={}) "
+                            + "to(speed={}x, density={}, flowCoherence={}, fogHarshness={}, snowfall={}, "
+                            + "fairWeather={}), overheadCanopy=true",
                     next.displayName(), next.name(), transitionTicks, current.speed(), current.density(),
-                    current.coherence(), current.fogHarshness(), current.snowfall(), destination.speed(),
-                    destination.density(), destination.coherence(), destination.fogHarshness(),
-                    destination.snowfall());
+                    current.coherence(), current.fogHarshness(), current.snowfall(), current.fairWeather(),
+                    destination.speed(), destination.density(), destination.coherence(),
+                    destination.fogHarshness(), destination.snowfall(), destination.fairWeather());
         }
     }
 

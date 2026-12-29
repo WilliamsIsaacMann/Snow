@@ -78,6 +78,9 @@ public final class AtmosphereSky {
     /** Star transmission factor at blizzard (h=1) before any cloud-alpha occlusion. */
     private static final float SNOW_STAR_TRANSMISSION_BLIZZARD = 0.08f;
 
+    /** Cloud harshness boundary of the lightest (broken stratocumulus) cloud tier. */
+    public static final float CLOUD_TIER_MEDIUM = 1.0f / 3.0f;
+
     /** Linear RGB triple with small interpolation helpers for pure sky math. */
     public record RGB(float r, float g, float b) {
         public RGB lerp(RGB other, float t) {
@@ -244,6 +247,28 @@ public final class AtmosphereSky {
         float t = clamp01((elevation - CLOUD_HAZE_START_ELEVATION) / span);
         float smooth = t * t * (3.0f - 2.0f * t);
         return 1.0f - smooth;
+    }
+
+    /**
+     * Cloud-sheet blend weights of the lightest cloud tier (harshness 0 .. 1/3), where clear
+     * weather and plain snow meet: {@code clearWeight} is the sparse fair-weather cloud sheet
+     * used in clear weather (the dense cores of the same cloud field), {@code stratusWeight}
+     * the fuller broken stratocumulus sheet used while snowing and {@code mediumWeight} the
+     * crossfade into the altostratus tier as harshness rises. All three weights are in 0..1
+     * and always sum to 1, so a cloud sheet is continuously present in the light tier - clear
+     * weather thins the same cloud clumps instead of removing clouds, and clear&lt;-&gt;snow
+     * transitions grow/shrink their fringes while the clump centers stay in place and drift.
+     */
+    public record CloudSheetWeights(float clearWeight, float stratusWeight, float mediumWeight) {
+    }
+
+    /** Cloud-sheet blend weights for a fair-weather factor (1 clear .. 0 snowing) and harshness. */
+    public static CloudSheetWeights cloudSheetWeights(float fairWeather, float harshness) {
+        float fair = clamp01(fairWeather);
+        float h = clampHarshness(harshness);
+        float t = clamp01(h / CLOUD_TIER_MEDIUM);
+        float light = 1.0f - t;
+        return new CloudSheetWeights(fair * light, (1.0f - fair) * light, t);
     }
 
     /**

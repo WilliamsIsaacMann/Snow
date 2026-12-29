@@ -199,9 +199,12 @@ def make_rgba(alpha: np.ndarray, rgb: np.ndarray) -> Image.Image:
     return Image.fromarray(np.clip(np.rint(rgba), 0, 255).astype(np.uint8), "RGBA")
 
 
-def stratocumulus(n: int = SIZE) -> Image.Image:
-    """Broken stratocumulus: cellular clumps in banks with genuine clear-sky lanes."""
-    rng = np.random.default_rng(1911)
+def _stratus_fields(seed: int = 1911, n: int = SIZE):
+    """Shared broken-stratocumulus density field used by both the snowing stratus sheet and
+    the sparser clear-weather fair-weather cloud sheet (so clear-sky clouds are literally the
+    dense cores of the same cloud banks - no cloud ever teleports or pops between the two
+    sheets, only thinner fringes grow/shrink around the same clump positions)."""
+    rng = np.random.default_rng(seed)
     # Large-scale cloud banks and open lanes.
     cover = band_noise(n, 1.0, 3.6, 1.25, rng, stretch_x=1.15, stretch_y=0.95)
     cover = warp(cover, rng, 22.0, 1.0, 3.0)
@@ -219,13 +222,33 @@ def stratocumulus(n: int = SIZE) -> Image.Image:
              + 0.07 * bumps + 0.05 * detail)
     field = warp(field, rng, 4.0, 5.0, 20.0)
     field = norm01(field)
-    # Ragged but defined fluffy outline (finer erosion breaks the smooth contour).
     er = band_noise(n, 22.0, 80.0, 1.4, rng)
+    shade_rng = np.random.default_rng(seed + 77)
+    return field, er, shade_rng
+
+
+def stratocumulus(n: int = SIZE) -> Image.Image:
+    """Broken stratocumulus (plain snow): cellular clumps in banks with clear-sky lanes."""
+    field, er, shade_rng = _stratus_fields(1911, n)
+    # Ragged but defined fluffy outline (finer erosion breaks the smooth contour).
     alpha = smoothstep(0.42, 0.53, field + er * 0.028)
     density = np.clip(smoothstep(0.40, 0.86, field) + 0.10 * (alpha - 0.5), 0.0, 1.0)
     rgb = shaded_rgb(density, dict(base=0.955, thick_dark=0.20, relief=0.26,
                                    relief_radius=9.0, relief_scale=120.0, mottle=0.04,
-                                   edge_lift=0.06, min_bright=0.55), rng)
+                                   edge_lift=0.06, min_bright=0.55), shade_rng)
+    return make_rgba(alpha, rgb)
+
+
+def clear_sky_clouds(n: int = SIZE) -> Image.Image:
+    """Clear-weather fair-weather clouds: only the dense cores of the same stratocumulus
+    banks, so the clear day/night keeps visibly fewer, well-separated drifting clouds and the
+    same clump positions persist when the weather thickens or clears."""
+    field, er, shade_rng = _stratus_fields(1911, n)
+    alpha = smoothstep(0.565, 0.66, field + er * 0.022)
+    density = np.clip(smoothstep(0.56, 0.92, field) + 0.10 * (alpha - 0.5), 0.0, 1.0)
+    rgb = shaded_rgb(density, dict(base=0.965, thick_dark=0.19, relief=0.24,
+                                   relief_radius=9.0, relief_scale=120.0, mottle=0.03,
+                                   edge_lift=0.05, min_bright=0.58), shade_rng)
     return make_rgba(alpha, rgb)
 
 
@@ -318,6 +341,7 @@ def make_mask(rgba: Image.Image) -> Image.Image:
 
 CLOUDS = {
     "clouds_stratus.png": stratocumulus,
+    "clouds_clear.png": clear_sky_clouds,
     "clouds_medium.png": altostratus,
     "clouds_heavy.png": lambda: nimbostratus(base=0.83),
     "clouds_blizzard.png": blizzard_deck,

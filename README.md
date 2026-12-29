@@ -336,9 +336,11 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   afterwards). `/snowweather` shows the current type (including remaining transition ticks);
   `/snowweather <snow|medium|heavy|blizzard|clear|next>` forces a type (aliases
   `medium_snow`, `heavy_snow`, `clear_day`) or advances the cycle immediately for testing.
-  `/snowweather clear` gives a clear day: no snowfall, no clouds, no fog volume, clean 20 km
-  visibility, blue cloudless sky and the full Milky Way at night; the clear phase lasts
-  `clearMinTicks..clearMaxTicks` (default 6000-12000 ticks) and then returns to plain snow.
+  `/snowweather clear` gives a clear day: no snowfall, no fog volume, clean 20 km
+  visibility, blue sky and the full Milky Way at night, **with sparse fair-weather clouds
+  still drifting past** (fewer clouds, never an empty sky; clouds thin/grow around the same
+  clumps instead of popping out); the clear phase lasts `clearMinTicks..clearMaxTicks`
+  (default 6000-12000 ticks) and then returns to plain snow.
   Every `/snowweather` option is listed in the command's tab completion.
 - **Static snow cover** (`TopLeafSnowDecorator` + `SnowCoverFeature` at worldgen, plus
   `SnowAccumulator` dressing pass): the first 5 blocks above every grass block are filled
@@ -586,6 +588,34 @@ rather than real clouds, also add a command for snowweather clear for clear day.
   day/night sky views (dome + haze mask + star extinction + flat fogged terrain) show smooth
   horizon convergence with no line and cloud shapes reading as stratocumulus / altostratus /
   nimbostratus / blizzard decks.
+
+### Round 19 follow-up: clear weather keeps sparse drifting clouds (2026-12-29)
+
+User request: "can u ensure that even when weather clear, clouds still remain, maybe less,
+but like when clouds are there they dont disappear until they fly past."
+
+- Round 19's `/snowweather clear` hid the whole cloud deck (`snowfall = 0` gated the cloud
+  renderer and multiplied every deck weight). Now clouds are **always present** in a Snow
+  world: `SnowWeather.Kind.fairWeather()` (CLEAR 1, snow kinds 0) is carried in the client
+  `View` and interpolated over transitions; cloud deck weights no longer depend on snowfall.
+- **Sparse fair-weather sheet**: `tools/make_cloud_textures.py` now also writes
+  `clouds_clear.png` (+ `_mask.png`) from the SAME shared `_stratus_fields()` density field as
+  `clouds_stratus.png`, just with a higher alpha threshold (sheet coverage 16% vs 36%). Clear
+  sky clouds are therefore literally the dense cores of the same cloud banks.
+- **Same clumps persist**: `AtmosphereSky.cloudSheetWeights(fairWeather, harshness)` always
+  returns weights summing to 1 (`clearWeight`, `stratusWeight`, `mediumWeight`). In the light
+  tier (harshness 0..1/3) clear weather renders `clouds_clear` and plain snow renders
+  `clouds_stratus` at the same `DECK_LAYERS`/UVs/drift, so a clear<->snow transition grows or
+  shrinks the fringes of the same cloud clumps in place - they never teleport or vanish - and
+  they keep drifting with the wind until they pass out through the horizon haze. Medium,
+  heavy and blizzard crossfade as before and every deck weight stays non-zero.
+- Sky palette, stars (full Milky Way in clear weather gaps), fog visibility, snow passes,
+  slanted snow canopy and 3D fog volume are still driven by the precipitation `snowfall`
+  profile: clear keeps blue day sky, 20 km air, no snow and no volumetric fog.
+- Normal (non-Snow) overworlds keep the previous behavior: clear vanilla weather = cloudless
+  sky; rainfall brings the cloud deck. Logs add `fairWeather=`, `cloudSheet=`
+  (`FAIR_WEATHER_SPARSE` / `SNOW_DECK` / `CLEAR_TO_SNOW_BLEND`) and `cloudsAlwaysPresent=true`
+  to the `realistic cloud deck active` line; `AtmosphereSkyTest` covers the cloud weights.
 
 ## Logging (mandatory convention)
 

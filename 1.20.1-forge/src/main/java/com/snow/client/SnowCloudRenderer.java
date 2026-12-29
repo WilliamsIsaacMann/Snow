@@ -36,8 +36,11 @@ import java.util.List;
  * scud shreds - not isotropic random noise):</p>
  *
  * <ul>
- *   <li><b>Clear weather ({@code /snowweather clear}):</b> nothing is drawn - a clear day sky
- *       is cloudless blue and a clear night shows the full Milky Way.</li>
+ *   <li><b>Clear weather ({@code /snowweather clear}):</b> the sky stays clear blue by day
+ *       (full Milky Way at night) but clouds are NOT removed - sparse fair-weather clouds
+ *       ({@code clouds_clear.png}, the dense cores of the same broken-stratocumulus field)
+ *       keep drifting across the sky. A clear&lt;-&gt;snow transition grows/shrinks the same
+ *       cloud clumps (they never pop out in place; they drift past).</li>
  *   <li><b>Plain snow (light snow, harshness 0):</b> broken stratocumulus - cellular clumps in
  *       banks with genuine open sky between them ({@code clouds_stratus.png}).</li>
  *   <li><b>Medium snow (1/3):</b> altostratus veil - a continuous soft gray sheet with broad
@@ -77,15 +80,19 @@ import java.util.List;
  * ({@link AtmosphereSky#starHorizonExtinction}), the low sky blends smoothly into the fogged
  * terrain.</p>
  *
- * <p>Weather transitions crossfade adjacent real cloud types by their weather harshness and
- * fade the whole deck with the interpolated snowfall amount, so {@code /snowweather clear}
- * dissolves the clouds smoothly. Only Overworld gameplay levels are handled (normal worlds and
- * Snow worlds); the title-screen menu world (loading or active), other dimensions and
- * underwater views keep vanilla clouds. All GL state is restored in a finally block.</p>
+ * <p>Weather transitions crossfade adjacent real cloud types by their weather harshness while
+ * keeping a cloud deck present the whole time (weights in the light tier always sum to 1),
+ * so {@code /snowweather clear} thins the same drifting clumps to sparse fair-weather clouds
+ * instead of deleting them. Only Overworld gameplay levels are handled (normal worlds and
+ * Snow worlds); the title-screen menu world (loading or active), other dimensions,
+ * underwater views and clear normal overworlds keep their previous vanilla/cloudless
+ * behaviour. All GL state is restored in a finally block.</p>
  */
 public final class SnowCloudRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    private static final ResourceLocation CLOUDS_CLEAR =
+            new ResourceLocation(Constants.MODID, "textures/environment/clouds_clear.png");
     private static final ResourceLocation CLOUDS_STRATUS =
             new ResourceLocation(Constants.MODID, "textures/environment/clouds_stratus.png");
     private static final ResourceLocation CLOUDS_MEDIUM =
@@ -96,6 +103,8 @@ public final class SnowCloudRenderer {
             new ResourceLocation(Constants.MODID, "textures/environment/clouds_blizzard.png");
     private static final ResourceLocation CLOUDS_SCUD =
             new ResourceLocation(Constants.MODID, "textures/environment/clouds_scud.png");
+    private static final ResourceLocation CLOUDS_CLEAR_MASK =
+            new ResourceLocation(Constants.MODID, "textures/environment/clouds_clear_mask.png");
     private static final ResourceLocation CLOUDS_STRATUS_MASK =
             new ResourceLocation(Constants.MODID, "textures/environment/clouds_stratus_mask.png");
     private static final ResourceLocation CLOUDS_MEDIUM_MASK =
@@ -216,17 +225,19 @@ public final class SnowCloudRenderer {
             return true; // underwater/lava: cancel vanilla clouds, draw nothing
         }
         try {
+            boolean managed = ClientSnowWeather.isManaged();
             float snowfall = SnowPalette.snowfall(level, partialTick);
-            if (snowfall <= 0.001f) {
-                return true; // clear weather: cloudless sky
+            if (!managed && snowfall <= 0.001f) {
+                return true; // normal overworld clear weather keeps its previous cloudless sky
             }
             AtmosphereSky.SkyColors colors = SnowPalette.palette(level, camera, partialTick);
-            if (colors.overcast() <= 0.001f) {
-                return true;
-            }
             float harshness = SnowPalette.harshness(level, partialTick);
-            drawCloudDeck(level, colors, harshness, snowfall, partialTick, camX, camY, camZ);
-            logIfNeeded(colors, harshness, snowfall);
+            // Snow worlds always keep clouds: the clear weather state swaps the full snowing
+            // deck for the sparse fair-weather cloud sheet (fewer clumps, same cloud field),
+            // and the blend is interpolated over weather transitions.
+            float fairWeather = managed ? ClientSnowWeather.fairWeather() : 0.0f;
+            drawCloudDeck(level, colors, harshness, fairWeather, partialTick, camX, camY, camZ);
+            logIfNeeded(colors, harshness, snowfall, fairWeather);
             return true;
         } catch (Throwable failure) {
             if (!errorLogged) {
@@ -239,10 +250,10 @@ public final class SnowCloudRenderer {
     }
 
     private static void drawCloudDeck(ClientLevel level, AtmosphereSky.SkyColors colors,
-                                      float harshness, float snowfall, float partialTick,
+                                      float harshness, float fairWeather, float partialTick,
                                       double camX, double camY, double camZ) {
         float h = clamp01(harshness);
-        float snow = clamp01(snowfall);
+        float fair = clamp01(fairWeather);
         int renderDistanceChunks = Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance());
         // Camera-centered dome stays inside the projection far plane (4 * render distance
         // blocks) at every elevation, so clouds reach all the way down to the horizon without
@@ -261,36 +272,44 @@ public final class SnowCloudRenderer {
         float scudDriftRate = SCUD_DRIFT_BLOCKS_PER_TICK + SCUD_STORM_DRIFT_BLOCKS_PER_TICK * h;
         double scudTravel = SCUD_DRIFT.advance(gameTime, scudDriftRate);
 
-        List<ActiveDeck> active = new ArrayList<>(4);
-        // Real-world snow cloud types by weather harshness, crossfading adjacent types so
-        // transitions never pop: broken stratocumulus -> altostratus -> nimbostratus ->
-        // dark blizzard nimbostratus. The deck weight also scales with the interpolated
-        // snowfall, so clear<->snow transitions dissolve the clouds smoothly.
+        List<ActiveDeck> active = new ArrayList<>(5);
+        // Clouds are ALWAYS present in a Snow world (clear weather keeps fewer fair-weather
+        // clouds, never an empty sky) and their weights never drop to zero during weather
+        // transitions: the same cloud clumps stay in place and keep drifting while weather
+        // thins/grows their fringes or crossfades to the next deck type.
+        //   - Light tier (harshness 0 .. 1/3): clear weather uses the sparse fair-weather
+        //     sheet (dense cores of the SAME broken-stratocumulus field), snowing uses the
+        //     fuller stratus sheet; both share DECK_LAYERS/UVs so clear<->snow grows/shrinks
+        //     the same clouds without teleporting or popping them.
+        //   - Medium / heavy / blizzard: crossfade stratus -> altostratus -> nimbostratus ->
+        //     dark blizzard deck as before.
         if (h <= TIER_MEDIUM) {
-            float t = h / TIER_MEDIUM;
+            AtmosphereSky.CloudSheetWeights w = AtmosphereSky.cloudSheetWeights(fair, h);
+            addDeck(active, CLOUDS_CLEAR, CLOUDS_CLEAR_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
+                    1.0f, w.clearWeight(), 1.0f, deckTravel);
             addDeck(active, CLOUDS_STRATUS, CLOUDS_STRATUS_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
-                    1.0f, (1.0f - t) * snow, 1.0f, deckTravel);
+                    1.0f, w.stratusWeight(), 1.0f, deckTravel);
             addDeck(active, CLOUDS_MEDIUM, CLOUDS_MEDIUM_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
-                    1.0f, t * snow, 1.0f, deckTravel);
+                    1.0f, w.mediumWeight(), 1.0f, deckTravel);
         } else if (h <= TIER_HEAVY) {
             float t = (h - TIER_MEDIUM) / (TIER_HEAVY - TIER_MEDIUM);
             addDeck(active, CLOUDS_MEDIUM, CLOUDS_MEDIUM_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
-                    1.0f, (1.0f - t) * snow, 1.0f, deckTravel);
+                    1.0f, 1.0f - t, 1.0f, deckTravel);
             addDeck(active, CLOUDS_HEAVY, CLOUDS_HEAVY_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
-                    1.0f, t * snow, 1.0f, deckTravel);
+                    1.0f, t, 1.0f, deckTravel);
         } else {
             float t = (h - TIER_HEAVY) / (1.0f - TIER_HEAVY);
             addDeck(active, CLOUDS_HEAVY, CLOUDS_HEAVY_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
-                    1.0f, (1.0f - t) * snow, 1.0f, deckTravel);
+                    1.0f, 1.0f - t, 1.0f, deckTravel);
             addDeck(active, CLOUDS_BLIZZARD, CLOUDS_BLIZZARD_MASK, DECK_LAYERS,
-                    CLOUD_BASE_HEIGHT, 1.0f, t * snow, 1.0f, deckTravel);
+                    CLOUD_BASE_HEIGHT, 1.0f, t, 1.0f, deckTravel);
         }
         // Ragged stratus fractus / pannus scud: darker, lower ragged shreds under the heavy
         // nimbostratus / blizzard deck.
         float scud = smoothstep(0.50f, 0.95f, h);
         if (scud > 0.02f) {
             addDeck(active, CLOUDS_SCUD, CLOUDS_SCUD_MASK, SCUD_LAYERS, SCUD_BASE_HEIGHT, 0.90f,
-                    scud * snow, 0.78f, scudTravel);
+                    scud, 0.78f, scudTravel);
         }
         if (active.isEmpty()) {
             return;
@@ -459,7 +478,7 @@ public final class SnowCloudRenderer {
     }
 
     private static void logIfNeeded(AtmosphereSky.SkyColors colors, float harshness,
-                                    float snowfall) {
+                                    float snowfall, float fairWeather) {
         boolean managed = ClientSnowWeather.isManaged();
         String regime = managed ? "snow-world" : "normal-overworld";
         String kind = managed ? ClientSnowWeather.targetKind().name() : "normal";
@@ -470,13 +489,16 @@ public final class SnowCloudRenderer {
         lastLoggedManaged = managed;
         lastLoggedKind = kind;
         float h = clamp01(harshness);
+        String sheet = clamp01(fairWeather) > 0.999f ? "FAIR_WEATHER_SPARSE"
+                : clamp01(fairWeather) < 0.001f ? "SNOW_DECK" : "CLEAR_TO_SNOW_BLEND";
         LOGGER.info("[snow] realistic cloud deck active: regime={} kind={} harshness={} "
-                        + "snowfall={} cloudType={} scudAlpha={} compositeLayers={} "
-                        + "tiles=[{}, {}, {}] windAligned=true rotationsDeg=[{}, {}, {}] "
-                        + "hazeFadeDegrees={} horizonHazeCoverage=true driftPhaseContinuous=true "
+                        + "snowfall={} fairWeather={} cloudSheet={} cloudType={} scudAlpha={} "
+                        + "compositeLayers={} tiles=[{}, {}, {}] windAligned=true "
+                        + "rotationsDeg=[{}, {}, {}] hazeFadeDegrees={} horizonHazeCoverage=true "
+                        + "cloudsAlwaysPresent=true driftPhaseContinuous=true "
                         + "driftBlocksPerTick={} scudDriftBlocksPerTick={} "
                         + "cloudTint=({}, {}, {}) horizon=({}, {}, {}) replacesVanillaClouds=true",
-                regime, kind, harshness, snowfall,
+                regime, kind, harshness, snowfall, fairWeather, sheet,
                 managed ? ClientSnowWeather.targetKind().name() : "RAIN_THUNDER_TIERED",
                 smoothstep(0.50f, 0.95f, h), DECK_LAYERS.length,
                 (int) DECK_LAYERS[0].tileBlocks(), (int) DECK_LAYERS[1].tileBlocks(),

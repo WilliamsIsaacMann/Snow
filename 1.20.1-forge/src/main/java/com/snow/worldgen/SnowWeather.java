@@ -138,6 +138,16 @@ public final class SnowWeather {
         }
 
         /**
+         * Fair-weather cloud factor 0..1 interpolated in transitions: 1 in the clear weather
+         * state, 0 while any type of snow is falling. It does NOT remove clouds: the clear sky
+         * keeps sparse fair-weather clouds (the dense cores of the same broken-stratocumulus
+         * cloud field) drifting past; 0 uses the fuller stratus/altostratus/nimbostratus deck.
+         */
+        public float fairWeather() {
+            return this == CLEAR ? 1.0f : 0.0f;
+        }
+
+        /**
          * Automatic cycle successor. Clear weather is command-only: the snow types cycle
          * snow -> medium -> heavy -> blizzard -> snow, and a forced clear phase returns to
          * plain snow when its duration elapses.
@@ -309,11 +319,11 @@ public final class SnowWeather {
             if (!transitionLogged && now >= transitionEndTick) {
                 transitionLogged = true;
                 LOGGER.info("[snow] weather transition complete: {} (speed={}x, density={}, flowCoherence={}, "
-                                + "fogHarshness={}, snowfall={}, accumulationEvery={} ticks, "
+                                + "fogHarshness={}, snowfall={}, fairWeather={}, accumulationEvery={} ticks, "
                                 + "accumulationAttempts={}, weatherParticles=NONE)",
                         current.displayName(), current.speedMultiplier(), current.density(),
                         current.flowCoherence(), current.fogHarshness(), current.snowfall(),
-                        accumulationIntervalTicks(config, current),
+                        current.fairWeather(), accumulationIntervalTicks(config, current),
                         accumulationAttemptsPerInterval(config, current));
             }
 
@@ -370,12 +380,13 @@ public final class SnowWeather {
         long duration = duration(config, kind, overworld.random);
         nextSwitchAtTick = now + duration;
         LOGGER.info("[snow] weather -> {} ({}), duration={} ticks, transition={} ticks, speed={}x, "
-                        + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}, "
+                        + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}, fairWeather={}, "
                         + "accumulationEvery={} ticks, accumulationAttempts={}, weatherParticles=NONE "
                         + "reason={}",
                 kind.displayName(), kind.name(), duration, transitionTicks, kind.speedMultiplier(),
                 kind.density(), kind.flowCoherence(), kind.fogHarshness(), kind.snowfall(),
-                accumulationIntervalTicks(config, kind), accumulationAttemptsPerInterval(config, kind), reason);
+                kind.fairWeather(), accumulationIntervalTicks(config, kind),
+                accumulationAttemptsPerInterval(config, kind), reason);
         SnowWeatherNet.broadcast(overworld, kind, transitionTicks);
     }
 

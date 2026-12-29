@@ -218,6 +218,51 @@ class AtmosphereSkyTest {
     }
 
     @Test
+    void clearWeatherKeepsCloudsWithSameClumpsGrowingInsteadOfVanishing() {
+        // Clear weather: sparse fair-weather sheet only, no stratus, no medium deck.
+        AtmosphereSky.CloudSheetWeights clear = AtmosphereSky.cloudSheetWeights(1.0f, 0.0f);
+        assertEquals(1.0f, clear.clearWeight(), 0.0001f);
+        assertEquals(0.0f, clear.stratusWeight(), 0.0001f);
+        assertEquals(0.0f, clear.mediumWeight(), 0.0001f);
+        // Plain snow: the full stratus sheet, no fair-weather sheet.
+        AtmosphereSky.CloudSheetWeights snow = AtmosphereSky.cloudSheetWeights(0.0f, 0.0f);
+        assertEquals(0.0f, snow.clearWeight(), 0.0001f);
+        assertEquals(1.0f, snow.stratusWeight(), 0.0001f);
+        assertEquals(0.0f, snow.mediumWeight(), 0.0001f);
+        // Medium snow tier: fully altostratus.
+        AtmosphereSky.CloudSheetWeights medium = AtmosphereSky.cloudSheetWeights(0.0f, MEDIUM);
+        assertEquals(0.0f, medium.clearWeight(), 0.0001f);
+        assertEquals(0.0f, medium.stratusWeight(), 0.0001f);
+        assertEquals(1.0f, medium.mediumWeight(), 0.0001f);
+        // Clear <-> snow transition keeps the same cloud field: clear+stratus always sum to 1
+        // so a cloud sheet is never absent (clumps grow/shrink, they never pop out).
+        float previousClear = 2.0f;
+        for (int i = 0; i <= 20; i++) {
+            float fair = i / 20.0f;
+            AtmosphereSky.CloudSheetWeights w = AtmosphereSky.cloudSheetWeights(fair, 0.0f);
+            assertEquals(1.0f, w.clearWeight() + w.stratusWeight(), 0.0001f,
+                    "the light cloud tier must always keep a full sheet weight");
+            assertTrue(w.clearWeight() <= previousClear + 0.0001f);
+            previousClear = w.clearWeight();
+        }
+        // Across every harshness/fair-weather combination the three weights are non-negative
+        // and sum to exactly 1: clouds are always present in some form.
+        for (int fi = 0; fi <= 10; fi++) {
+            for (int hi = 0; hi <= 30; hi++) {
+                AtmosphereSky.CloudSheetWeights w = AtmosphereSky.cloudSheetWeights(
+                        fi / 10.0f, hi / 30.0f);
+                assertTrue(w.clearWeight() >= 0.0f && w.stratusWeight() >= 0.0f
+                        && w.mediumWeight() >= 0.0f);
+                assertEquals(1.0f, w.clearWeight() + w.stratusWeight() + w.mediumWeight(),
+                        0.001f, "cloud sheet weights must always sum to 1");
+            }
+        }
+        AtmosphereSky.CloudSheetWeights nan = AtmosphereSky.cloudSheetWeights(Float.NaN, Float.NaN);
+        assertEquals(1.0f, nan.clearWeight() + nan.stratusWeight() + nan.mediumWeight(), 0.0001f);
+        assertTrue(Float.isFinite(nan.clearWeight()) && Float.isFinite(nan.mediumWeight()));
+    }
+
+    @Test
     void snowStarTransmissionKeepsMostStarsInPlainSnowAndHidesThemInBlizzards() {
         assertEquals(0.90f, AtmosphereSky.snowStarTransmission(0.0f), 0.001f);
         assertEquals(0.08f, AtmosphereSky.snowStarTransmission(1.0f), 0.001f);
