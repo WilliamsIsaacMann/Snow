@@ -74,11 +74,26 @@ class WeatherFogTest {
     void clearWeatherOpensVisibilityAndTerrainFogStartsAtTheCamera() {
         assertEquals(WeatherFog.CLEAR_VISIBILITY_BLOCKS,
                 WeatherFog.effectiveVisibility(1.0f, 0.0f), 0.01f);
-        assertEquals((WeatherFog.CLEAR_VISIBILITY_BLOCKS + 1024.0f) * 0.5f,
-                WeatherFog.effectiveVisibility(0.0f, 0.5f), 0.01f);
+        // Optical depth is proportional to the amount of snow: extinction interpolates
+        // linearly with snowfall, so visibility at half snow is the harmonic blend
+        // 2 * V_clear * V_tier / (V_clear + V_tier) (about 1949 m), never the arithmetic mean.
+        float harmonic = 2.0f * WeatherFog.CLEAR_VISIBILITY_BLOCKS * 1024.0f
+                / (WeatherFog.CLEAR_VISIBILITY_BLOCKS + 1024.0f);
+        assertEquals(harmonic, WeatherFog.effectiveVisibility(0.0f, 0.5f), 0.5f);
         assertEquals(1024.0f, WeatherFog.effectiveVisibility(0.0f, 1.0f), 0.01f);
         assertEquals(WeatherFog.KOSCHMIEDER_CONSTANT / WeatherFog.CLEAR_VISIBILITY_BLOCKS,
                 WeatherFog.extinction(1.0f, 0.0f), 0.000001f);
+        // Blizzard -> clear fades through dense fog instead of popping open at once: at 90%
+        // snow visibility is still ~27 m and at half snow it is ~48 m (half the optical depth),
+        // opening up gradually only as the snowfall actually fades out.
+        float mostlySnowing = WeatherFog.effectiveVisibility(1.0f, 0.9f);
+        assertTrue(mostlySnowing < 40.0f, "fog stays dense while snow is still falling ("
+                + mostlySnowing + " m at 90% snow)");
+        float halfSnow = WeatherFog.effectiveVisibility(1.0f, 0.5f);
+        assertEquals(47.9f, halfSnow, 0.5f, "half snowfall means half extinction = double visibility");
+        float mostlyClear = WeatherFog.effectiveVisibility(1.0f, 0.1f);
+        assertTrue(mostlyClear > 200.0f && mostlyClear < 300.0f,
+                "fog opens gradually as the snow fades out (" + mostlyClear + " m at 10% snow)");
 
         WeatherFog.Range blizzardTerrain = WeatherFog.terrainRange(1.0f, 1.0f);
         assertEquals(0.0f, blizzardTerrain.nearBlocks(), 0.0001f,

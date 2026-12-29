@@ -148,9 +148,9 @@ class AtmosphereSkyTest {
         assertEquals(1.0f, AtmosphereSky.cloudHorizonFade(-0.5f), 0.0001f);
         assertEquals(0.0f, AtmosphereSky.cloudHorizonFade(
                 AtmosphereSky.CLOUD_HAZE_END_ELEVATION), 0.0001f,
-                "clouds reach full strength at the haze end elevation (~33 degrees)");
+                "clouds reach full strength at the haze end elevation (~24 degrees)");
         assertEquals(0.0f, AtmosphereSky.cloudHorizonFade(1.4f), 0.0001f);
-        // Wide, smooth fade: half strength near the middle of a ~33 degree band, never a step.
+        // Wide, smooth fade: half strength near the middle of a ~24 degree band, never a step.
         float mid = (AtmosphereSky.CLOUD_HAZE_START_ELEVATION
                 + AtmosphereSky.CLOUD_HAZE_END_ELEVATION) * 0.5f;
         assertEquals(0.5f, AtmosphereSky.cloudHorizonFade(mid), 0.001f);
@@ -183,6 +183,38 @@ class AtmosphereSkyTest {
                                 + " cloudDeck=" + cloudDeckLum + ")");
             }
         }
+    }
+
+    @Test
+    void starsAreExtinguishedSmoothlyTowardTheHorizonSoNoBrightStarBandForms() {
+        assertEquals(0.0f, AtmosphereSky.starHorizonExtinction(0.0f), 0.0001f,
+                "no stars at the horizon");
+        assertEquals(0.0f, AtmosphereSky.starHorizonExtinction(-0.4f), 0.0001f,
+                "no stars below the horizon");
+        assertEquals(0.0f, AtmosphereSky.starHorizonExtinction(
+                AtmosphereSky.STAR_EXTINCTION_START_Y), 0.0001f);
+        assertEquals(1.0f, AtmosphereSky.starHorizonExtinction(
+                AtmosphereSky.STAR_EXTINCTION_FULL_Y), 0.0001f);
+        assertEquals(1.0f, AtmosphereSky.starHorizonExtinction(1.0f), 0.0001f);
+        float previous = 0.0f;
+        for (int i = 0; i <= 30; i++) {
+            float y = i / 30.0f;
+            float extinction = AtmosphereSky.starHorizonExtinction(y);
+            assertTrue(extinction >= previous, "extinction must rise monotonically with elevation");
+            assertTrue(extinction >= 0.0f && extinction <= 1.0f);
+            assertTrue(extinction - previous <= 0.18f,
+                    "extinction changes gradually (no hard star cutoff line)");
+            previous = extinction;
+        }
+        // 2 degrees above the horizon: almost fully extinguished (no bright horizon band).
+        float horizon = AtmosphereSky.starHorizonExtinction((float) Math.sin(Math.toRadians(2.0)));
+        assertTrue(horizon < 0.05f, "stars 2 degrees above the horizon are nearly invisible");
+        // ~10 degrees: fading but still visible; 45 degrees: full strength.
+        float low = AtmosphereSky.starHorizonExtinction((float) Math.sin(Math.toRadians(10.0)));
+        assertTrue(low > 0.30f && low < 0.80f, "stars near the horizon fade smoothly");
+        float overhead = AtmosphereSky.starHorizonExtinction((float) Math.sin(Math.toRadians(45.0)));
+        assertTrue(overhead > 0.95f, "stars above 17.5 degrees elevation shine at full strength");
+        assertEquals(0.0f, AtmosphereSky.starHorizonExtinction(Float.NaN), 0.0001f);
     }
 
     @Test

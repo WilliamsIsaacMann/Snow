@@ -36,6 +36,12 @@ public final class SnowPalette {
      * (Snow worlds force precipitation, so this is 1 there during normal weather).
      */
     public static float snowfall(ClientLevel level, float partialTick) {
+        if (ClientSnowWeather.isManaged()) {
+            // Snow-managed worlds use the interpolated weather profile so the clear weather
+            // state and every clear<->snow transition fade clouds, sky, fog and snow together
+            // over the full transition duration (not vanilla's binary rain lock).
+            return ClientSnowWeather.snowfall(partialTick);
+        }
         if (level == null) {
             return 0.0f;
         }

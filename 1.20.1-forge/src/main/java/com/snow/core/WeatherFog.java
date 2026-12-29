@@ -106,14 +106,31 @@ public final class WeatherFog {
     }
 
     /**
-     * Effective visibility including the clear/snow transition: {@code snowfall = 1} gives the
-     * weather tier visibility, {@code snowfall = 0} gives clean clear-air visibility (20 km),
-     * values in between interpolate smoothly.
+     * Effective extinction coefficient beta (1/blocks) including the clear/snow transition:
+     * Beer-Lambert optical depth is proportional to the amount of snow in the air, so beta
+     * interpolates LINEARLY with the snowfall amount from clean clear air
+     * ({@link #CLEAR_VISIBILITY_BLOCKS} = 20 km) to the current weather tier's extinction.
+     * Interpolating visibility directly between 20 km and 24 m would make the fog open up in
+     * the first fraction of a second of a blizzard-&gt;clear transition (visibility would jump
+     * from 24 m to hundreds of blocks almost immediately); interpolating extinction keeps the
+     * whiteout dense until the snowfall has actually faded, so clear weather transitions and
+     * the fade back into snow are smooth.
+     */
+    public static float effectiveExtinction(float harshness, float snowfall) {
+        float snow = clampUnit(snowfall);
+        float betaTier = extinctionForVisibility(visibilityBlocks(harshness));
+        float betaClear = KOSCHMIEDER_CONSTANT / CLEAR_VISIBILITY_BLOCKS;
+        return betaClear + (betaTier - betaClear) * snow;
+    }
+
+    /**
+     * Effective meteorological visibility (Koschmieder 3.912 / beta) including the clear/snow
+     * transition: {@code snowfall = 1} gives the weather tier visibility, {@code snowfall = 0}
+     * gives clean clear-air visibility (20 km), values in between follow the linear extinction
+     * blend of {@link #effectiveExtinction(float, float)}.
      */
     public static float effectiveVisibility(float harshness, float snowfall) {
-        float snow = clampUnit(snowfall);
-        float tier = visibilityBlocks(harshness);
-        return CLEAR_VISIBILITY_BLOCKS + (tier - CLEAR_VISIBILITY_BLOCKS) * snow;
+        return KOSCHMIEDER_CONSTANT / Math.max(1.0e-6f, effectiveExtinction(harshness, snowfall));
     }
 
     /** Extinction coefficient beta in 1/blocks for a snow harshness (Koschmieder 3.912 / V). */
@@ -123,7 +140,7 @@ public final class WeatherFog {
 
     /** Extinction coefficient beta in 1/blocks for snow harshness and snowfall amount. */
     public static float extinction(float harshness, float snowfall) {
-        return extinctionForVisibility(effectiveVisibility(harshness, snowfall));
+        return effectiveExtinction(harshness, snowfall);
     }
 
     private static float extinctionForVisibility(float visibilityBlocks) {

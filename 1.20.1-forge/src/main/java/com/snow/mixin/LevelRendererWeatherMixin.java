@@ -180,28 +180,35 @@ public abstract class LevelRendererWeatherMixin {
             // weather-strength ramp, with linear flake density fade and constant base opacity.
             // Tier boundaries are seamless because base+extra at t=1 is exactly the next base.
             float fogHarshness = view.fogHarshness();
+            // Interpolated snowfall amount 0..1: 1 in every snowing weather, 0 in the clear
+            // weather state, ramping linearly across clear<->snow transitions. Scaling every
+            // pass alpha (columns + overhead canopy) by it fades the snowfall in/out smoothly
+            // with the clouds, sky and fog instead of popping when vanilla rainLevel changes.
+            float snowAmount = Math.max(0.0f, Math.min(1.0f, view.snowfall()));
             if (density <= 1.0001f) {
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                        fogHarshness, null, 1.0f);
+                        fogHarshness, null, snowAmount);
             } else if (density < 3.0f) {
                 float t = (density - 1.0f) / 2.0f;
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                        fogHarshness, null, 1.0f);
+                        fogHarshness, null, snowAmount);
                 if (t > 0.001f) {
                     this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            fogHarshness, ClientSnowWeather.DENSE_EXTRA_SNOW_TEXTURE, t);
+                            fogHarshness, ClientSnowWeather.DENSE_EXTRA_SNOW_TEXTURE,
+                            t * snowAmount);
                 }
             } else if (density < 6.0f) {
                 float t = (density - 3.0f) / 3.0f;
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                        fogHarshness, ClientSnowWeather.DENSE_SNOW_TEXTURE, 1.0f);
+                        fogHarshness, ClientSnowWeather.DENSE_SNOW_TEXTURE, snowAmount);
                 if (t > 0.001f) {
                     this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                            fogHarshness, ClientSnowWeather.BLIZZARD_EXTRA_SNOW_TEXTURE, t);
+                            fogHarshness, ClientSnowWeather.BLIZZARD_EXTRA_SNOW_TEXTURE,
+                            t * snowAmount);
                 }
             } else {
                 this.snow$renderPass(lightTexture, fractional, camX, camY, camZ,
-                        fogHarshness, ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, 1.0f);
+                        fogHarshness, ClientSnowWeather.BLIZZARD_SNOW_TEXTURE, snowAmount);
             }
         } catch (Throwable failure) {
             snow$logError("[snow] weather render hook failed - vanilla snow pass may be incomplete", failure);

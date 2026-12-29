@@ -45,9 +45,11 @@ import org.slf4j.Logger;
  * 360.9856 degrees per Minecraft solar day, true RA/Dec orientation of the NASA map). The star
  * sphere is effectively at infinity: it never shows parallax as the player walks, only camera
  * rotation (looking around) and the slow sidereal rotation with world time move it, exactly
- * like the real sky. It is drawn additively at night, attenuated by daylight and by the
- * snowing cloud deck (gaps in thin plain-snow stratus still reveal the Milky Way; heavy snow
- * and blizzard hide it).</p>
+ * like the real sky. It is drawn additively at night, attenuated by daylight, by the snowing
+ * cloud deck (gaps in thin plain-snow stratus still reveal the Milky Way; heavy snow and
+ * blizzard hide it) and by atmospheric extinction toward the horizon
+ * ({@link AtmosphereSky#starHorizonExtinction(float)}), so stars never pile up into a bright
+ * band where the cloud deck fades out near the horizon.</p>
  *
  * <p><b>Sun and moon:</b> camera-facing billboards drawn with the vanilla sun and moon textures
  * at the real celestial directions from {@link CelestialSky} (sun on the celestial equator:
@@ -291,9 +293,15 @@ public final class SnowSkyRenderer {
         double east = -xEq * sinLst + yEq * cosLst;
         double north = -sinLat * cosLst * xEq - sinLat * sinLst * yEq + cosLat * zEq;
         double up = cosLat * cosLst * xEq + cosLat * sinLst * yEq + sinLat * zEq;
+        // Atmospheric extinction: stars fade smoothly into nothing toward the horizon (and
+        // vanish below it), so the additive star field never forms a bright horizon-parallel
+        // band under the fading night cloud deck. The factor modulates the additive COLOR
+        // (not alpha) because the position_tex_color shader discards fragments with alpha
+        // below 0.1, which would create a hard star cut-off line instead of a smooth fade.
+        float extinction = AtmosphereSky.starHorizonExtinction((float) up);
         buffer.vertex(east * SKY_RADIUS, up * SKY_RADIUS, -north * SKY_RADIUS)
                 .uv(STAR_U[index], STAR_V[index])
-                .color(1.0f, 1.0f, 1.0f, starVisibility)
+                .color(extinction, extinction, extinction, starVisibility)
                 .endVertex();
     }
 

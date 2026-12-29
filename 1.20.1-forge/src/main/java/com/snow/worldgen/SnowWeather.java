@@ -14,6 +14,12 @@ import java.util.Locale;
  * types:
  *
  * <ul>
+ *   <li>{@link Kind#CLEAR} - command-only ({@code /snowweather clear}) clear weather: no
+ *       snowfall, no clouds, no fog volume, clean 20 km visibility, blue cloudless day sky and
+ *       the full Milky Way at night. It is never selected by the automatic cycle; when its
+ *       phase duration elapses the cycle resumes at {@link Kind#SNOW}. The client's
+ *       interpolated snowfall profile ramps 0<->1 over the transition duration so the
+ *       clouds, snow sheets, fog and sky dissolve smoothly into and out of it.</li>
  *   <li>{@link Kind#SNOW} - original vanilla snow rendering at original speed, <b>no</b> snow
  *       accumulation, baseline light haze.</li>
  *   <li>{@link Kind#MEDIUM_SNOW} - original vanilla snow texture at a slightly faster
@@ -54,12 +60,18 @@ public final class SnowWeather {
     private static final int WEATHER_LOCK_TICKS = 1_000_000;
     private static final int REASSERT_INTERVAL_TICKS = 40;
 
-    /** The four Snow weather types, in cycle order. */
+    /**
+     * The Snow weather types: the four snowing types in automatic cycle order plus the
+     * command-only {@link #CLEAR} state for a clear day (no snow, no clouds, blue sky / full
+     * Milky Way at night). {@code CLEAR} is never chosen by the automatic cycle; after its
+     * phase duration elapses the cycle returns to {@link #SNOW}.
+     */
     public enum Kind {
         SNOW("snow", 1.0f, 1.0f, 0.0f, 0.0f),
         MEDIUM_SNOW("medium snow", 1.05f, 1.0f, 0.0f, 1.0f / 3.0f),
         HEAVY_SNOW("heavy snow", 1.1f, 3.0f, 0.0f, 2.0f / 3.0f),
-        BLIZZARD("blizzard", 1.2f, 6.0f, 1.0f, 1.0f);
+        BLIZZARD("blizzard", 1.2f, 6.0f, 1.0f, 1.0f),
+        CLEAR("clear", 1.0f, 1.0f, 0.0f, 0.0f);
 
         private final String displayName;
         private final float speedMultiplier;
@@ -111,14 +123,32 @@ public final class SnowWeather {
             return this.fogHarshness;
         }
 
-        /** Plain snow never accumulates steadily; the other types do. */
+        /** Plain snow and clear weather never accumulate; the three snowing types do. */
         public boolean accumulates() {
-            return this != SNOW;
+            return this == MEDIUM_SNOW || this == HEAVY_SNOW || this == BLIZZARD;
         }
 
+        /**
+         * Interpolated precipitation amount 0..1 of this weather profile: 0 for the clear
+         * weather state (cloudless blue day / full Milky Way night), 1 while snowing. Drives
+         * clouds, snow passes, fog visibility, the 3D fog volume and the sky overcast blend.
+         */
+        public float snowfall() {
+            return this == CLEAR ? 0.0f : 1.0f;
+        }
+
+        /**
+         * Automatic cycle successor. Clear weather is command-only: the snow types cycle
+         * snow -> medium -> heavy -> blizzard -> snow, and a forced clear phase returns to
+         * plain snow when its duration elapses.
+         */
         public Kind next() {
-            Kind[] values = values();
-            return values[(ordinal() + 1) % values.length];
+            return switch (this) {
+                case SNOW -> MEDIUM_SNOW;
+                case MEDIUM_SNOW -> HEAVY_SNOW;
+                case HEAVY_SNOW -> BLIZZARD;
+                case BLIZZARD, CLEAR -> SNOW;
+            };
         }
 
         public static Kind parse(String input) {
@@ -131,6 +161,7 @@ public final class SnowWeather {
                 case "medium", "medium_snow", "mediumsnow" -> MEDIUM_SNOW;
                 case "heavy", "heavy_snow", "heavysnow" -> HEAVY_SNOW;
                 case "blizzard" -> BLIZZARD;
+                case "clear", "clear_day", "clearday", "sunny", "sun" -> CLEAR;
                 default -> null;
             };
         }
@@ -175,6 +206,23 @@ public final class SnowWeather {
     }
 
     /**
+     * Applies the vanilla server weather that matches a Snow weather kind: snowing kinds keep
+     * rain forced on (never thunder) for the weather lock duration; {@link Kind#CLEAR} forces
+     * vanilla clear weather (no rain, no thunder) for the lock duration. The client-side
+     * visuals fade through {@code ClientSnowWeather}'s interpolated profile rather than the
+     * binary vanilla rain flag.
+     */
+    private static void applyVanillaWeather(ServerLevel overworld, Kind kind) {
+        if (kind == Kind.CLEAR) {
+            // Same argument convention as vanilla's /weather clear: clear duration first.
+            overworld.setWeatherParameters(WEATHER_LOCK_TICKS, 0, false, false);
+        } else {
+            // Same argument convention as vanilla's /weather rain: rain/thunder duration second.
+            overworld.setWeatherParameters(0, WEATHER_LOCK_TICKS, true, false);
+        }
+    }
+
+    /**
      * Called on server start: force snowfall and begin the weather cycle at plain
      * {@link Kind#SNOW} with no transition. A player joining later receives a sync packet with
      * the remaining transition time from {@link #playerJoined(ServerLevel, ServerPlayer)}.
@@ -183,7 +231,7 @@ public final class SnowWeather {
         try {
             SnowWorldConfig config = SnowWorldConfig.get();
             long now = overworld.getGameTime();
-            overworld.setWeatherParameters(0, WEATHER_LOCK_TICKS, true, false);
+            applyVanillaWeather(overworld, current);
             lastReassertTick = now;
             if (!started) {
                 started = true;
@@ -219,7 +267,7 @@ public final class SnowWeather {
                 begin(overworld, "player joined before weather started");
             }
             long now = overworld.getGameTime();
-            overworld.setWeatherParameters(0, WEATHER_LOCK_TICKS, true, false);
+            applyVanillaWeather(overworld, current);
             lastReassertTick = now;
             int remaining = remainingTransitionTicks(now);
             SnowWeatherNet.send(player, current, remaining);
@@ -238,14 +286,18 @@ public final class SnowWeather {
                 begin(overworld, "weather tick fallback");
             }
             long now = overworld.getGameTime();
-            if (!overworld.isRaining() || overworld.isThundering()) {
+            boolean expectRain = current != Kind.CLEAR;
+            boolean weatherDrifted = expectRain
+                    ? (!overworld.isRaining() || overworld.isThundering())
+                    : (overworld.isRaining() || overworld.isThundering());
+            if (weatherDrifted) {
                 if (lastReassertTick == Long.MIN_VALUE || now - lastReassertTick >= REASSERT_INTERVAL_TICKS) {
                     boolean wasRaining = overworld.isRaining();
                     boolean wasThundering = overworld.isThundering();
                     lastReassertTick = now;
-                    overworld.setWeatherParameters(0, WEATHER_LOCK_TICKS, true, false);
-                    LOGGER.info("[snow] snowfall re-asserted (vanilla weather was raining={} thunder={})",
-                            wasRaining, wasThundering);
+                    applyVanillaWeather(overworld, current);
+                    LOGGER.info("[snow] vanilla weather re-asserted for {} (was raining={} thunder={})",
+                            current.name(), wasRaining, wasThundering);
                 }
             }
             if (now >= nextSwitchAtTick) {
@@ -257,10 +309,10 @@ public final class SnowWeather {
             if (!transitionLogged && now >= transitionEndTick) {
                 transitionLogged = true;
                 LOGGER.info("[snow] weather transition complete: {} (speed={}x, density={}, flowCoherence={}, "
-                                + "fogHarshness={}, accumulationEvery={} ticks, accumulationAttempts={}, "
-                                + "weatherParticles=NONE)",
+                                + "fogHarshness={}, snowfall={}, accumulationEvery={} ticks, "
+                                + "accumulationAttempts={}, weatherParticles=NONE)",
                         current.displayName(), current.speedMultiplier(), current.density(),
-                        current.flowCoherence(), current.fogHarshness(),
+                        current.flowCoherence(), current.fogHarshness(), current.snowfall(),
                         accumulationIntervalTicks(config, current),
                         accumulationAttemptsPerInterval(config, current));
             }
@@ -305,6 +357,7 @@ public final class SnowWeather {
         double oldAccumulationRate = lerp(accumulationRateFrom, accumulationRateTo, progress);
 
         current = kind;
+        applyVanillaWeather(overworld, kind);
         accumulationRateFrom = oldAccumulationRate;
         accumulationRateTo = accumulationRate(kind, config);
 
@@ -317,10 +370,11 @@ public final class SnowWeather {
         long duration = duration(config, kind, overworld.random);
         nextSwitchAtTick = now + duration;
         LOGGER.info("[snow] weather -> {} ({}), duration={} ticks, transition={} ticks, speed={}x, "
-                        + "density={}, flowCoherence={}, fogHarshness={}, accumulationEvery={} ticks, "
-                        + "accumulationAttempts={}, weatherParticles=NONE reason={}",
+                        + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}, "
+                        + "accumulationEvery={} ticks, accumulationAttempts={}, weatherParticles=NONE "
+                        + "reason={}",
                 kind.displayName(), kind.name(), duration, transitionTicks, kind.speedMultiplier(),
-                kind.density(), kind.flowCoherence(), kind.fogHarshness(),
+                kind.density(), kind.flowCoherence(), kind.fogHarshness(), kind.snowfall(),
                 accumulationIntervalTicks(config, kind), accumulationAttemptsPerInterval(config, kind), reason);
         SnowWeatherNet.broadcast(overworld, kind, transitionTicks);
     }
@@ -367,6 +421,10 @@ public final class SnowWeather {
                 min = config.heavySnowMinTicks;
                 max = config.heavySnowMaxTicks;
             }
+            case CLEAR -> {
+                min = config.clearMinTicks;
+                max = config.clearMaxTicks;
+            }
             default -> {
                 min = config.blizzardMinTicks;
                 max = config.blizzardMaxTicks;
@@ -381,7 +439,7 @@ public final class SnowWeather {
     /** Ticks between steady-state accumulation passes for this weather type; 0 means none. */
     public static int accumulationIntervalTicks(SnowWorldConfig config, Kind kind) {
         return switch (kind) {
-            case SNOW -> 0;
+            case SNOW, CLEAR -> 0;
             case MEDIUM_SNOW -> config.mediumSnowAccumulationIntervalTicks;
             case HEAVY_SNOW -> config.heavySnowAccumulationIntervalTicks;
             case BLIZZARD -> config.blizzardAccumulationIntervalTicks;
@@ -395,7 +453,7 @@ public final class SnowWeather {
      */
     public static int accumulationAttemptsPerInterval(SnowWorldConfig config, Kind kind) {
         return switch (kind) {
-            case SNOW -> 0;
+            case SNOW, CLEAR -> 0;
             case MEDIUM_SNOW, HEAVY_SNOW -> config.accumulationAttemptsPerInterval;
             case BLIZZARD -> config.blizzardAccumulationAttemptsPerInterval;
         };

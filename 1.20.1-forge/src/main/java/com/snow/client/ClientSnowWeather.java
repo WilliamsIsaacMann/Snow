@@ -66,17 +66,20 @@ public final class ClientSnowWeather {
 
     /** Immutable visual parameters of the currently rendered weather. */
     public static final class View {
-        private static final View PLAIN = new View(1.0f, 1.0f, 0.0f, 0.0f);
+        private static final View PLAIN = new View(1.0f, 1.0f, 0.0f, 0.0f, 1.0f);
         private final float speed;
         private final float density;
         private final float coherence;
         private final float fogHarshness;
+        private final float snowfall;
 
-        private View(float speed, float density, float coherence, float fogHarshness) {
+        private View(float speed, float density, float coherence, float fogHarshness,
+                     float snowfall) {
             this.speed = speed;
             this.density = density;
             this.coherence = coherence;
             this.fogHarshness = fogHarshness;
+            this.snowfall = snowfall;
         }
 
         public static View of(SnowWeather.Kind kind) {
@@ -84,7 +87,7 @@ public final class ClientSnowWeather {
                 return PLAIN;
             }
             return new View(kind.speedMultiplier(), kind.density(), kind.flowCoherence(),
-                    kind.fogHarshness());
+                    kind.fogHarshness(), kind.snowfall());
         }
 
         public float speed() {
@@ -103,6 +106,17 @@ public final class ClientSnowWeather {
             return this.fogHarshness;
         }
 
+        /**
+         * Interpolated precipitation amount 0..1 of this weather profile: 0 for the clear
+         * weather state (cloudless blue day / full Milky Way night), 1 while snowing. This is
+         * the single driver for cloud coverage, snow-sheet fade, slanted snow canopy, terrain
+         * fog visibility, the 3D fog volume and the sky overcast blend, so clear<->snow
+         * transitions fade everything together over the whole weather transition duration.
+         */
+        public float snowfall() {
+            return this.snowfall;
+        }
+
         public boolean isVanilla() {
             return this.speed <= 1.0001f && this.density <= 1.0001f && this.coherence <= 0.0001f;
         }
@@ -113,7 +127,8 @@ public final class ClientSnowWeather {
                     from.speed + (to.speed - from.speed) * f,
                     from.density + (to.density - from.density) * f,
                     from.coherence + (to.coherence - from.coherence) * f,
-                    from.fogHarshness + (to.fogHarshness - from.fogHarshness) * f);
+                    from.fogHarshness + (to.fogHarshness - from.fogHarshness) * f,
+                    from.snowfall + (to.snowfall - from.snowfall) * f);
         }
     }
 
@@ -163,21 +178,21 @@ public final class ClientSnowWeather {
     }
 
     /**
-     * Snowfall amount 0..1 for the current frame: the client's interpolated precipitation
-     * level. Snow worlds force precipitation (so this is 1 while snow is falling); a cleared
-     * sky gives 0, which hides the cloud deck and snow passes and shows the cloudless clear
-     * sky.
+     * Snowfall amount 0..1 for the current frame in a Snow-managed world: the weather
+     * profile's interpolated precipitation level ({@link View#snowfall()}). The four snow
+     * weather types are 1.0; the {@code /snowweather clear} state is 0.0, and a clear<->snow
+     * transition ramps linearly over the full weather transition duration (vanilla's own
+     * rainLevel only changes over 100 ticks and the server weather lock is binary, which would
+     * pop the clouds/snow/fog on or off; the profile value fades everything together). 0 means
+     * clear weather (cloudless sky, full stars, no snow sheets, no fog volume, 20 km clear-air
+     * visibility); 1 means snowing. Normal worlds never reach this method's managed path.
      */
     public static float snowfall(float partialTick) {
         if (!managed) {
             return 0.0f;
         }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.level == null) {
-            return 0.0f;
-        }
-        float rain = minecraft.level.getRainLevel(partialTick);
-        return Float.isFinite(rain) ? Math.max(0.0f, Math.min(1.0f, rain)) : 0.0f;
+        float snow = view().snowfall();
+        return Float.isFinite(snow) ? Math.max(0.0f, Math.min(1.0f, snow)) : 0.0f;
     }
 
     /** Current interpolated visual parameters for this frame. */
@@ -281,20 +296,21 @@ public final class ClientSnowWeather {
             transitionStartNanos = now;
             transitionDurationNanos = 0L;
             LOGGER.info("[snow] client weather synced immediately: {} ({}), speed={}x, density={}, "
-                            + "flowCoherence={}, fogHarshness={}, overheadCanopy=true",
+                            + "flowCoherence={}, fogHarshness={}, snowfall={}, overheadCanopy=true",
                     next.displayName(), next.name(), destination.speed(), destination.density(),
-                    destination.coherence(), destination.fogHarshness());
+                    destination.coherence(), destination.fogHarshness(), destination.snowfall());
         } else {
             from = current;
             to = destination;
             transitionStartNanos = now;
             transitionDurationNanos = (long) transitionTicks * NANOS_PER_TICK;
             LOGGER.info("[snow] client weather transitioning -> {} ({}), ticks={}, from(speed={}x, "
-                            + "density={}, flowCoherence={}, fogHarshness={}) to(speed={}x, density={}, "
-                            + "flowCoherence={}, fogHarshness={}), overheadCanopy=true",
+                            + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}) to(speed={}x, "
+                            + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}), overheadCanopy=true",
                     next.displayName(), next.name(), transitionTicks, current.speed(), current.density(),
-                    current.coherence(), current.fogHarshness(), destination.speed(), destination.density(),
-                    destination.coherence(), destination.fogHarshness());
+                    current.coherence(), current.fogHarshness(), current.snowfall(), destination.speed(),
+                    destination.density(), destination.coherence(), destination.fogHarshness(),
+                    destination.snowfall());
         }
     }
 

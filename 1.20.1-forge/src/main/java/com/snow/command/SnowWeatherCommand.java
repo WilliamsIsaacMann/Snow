@@ -14,8 +14,9 @@ import net.minecraft.server.level.ServerLevel;
  * Test/utility command for the Snow weather types:
  * <ul>
  *   <li>{@code /snowweather} - shows the current weather type and its accumulation cadence.</li>
- *   <li>{@code /snowweather <snow|medium|heavy|blizzard>} - forces that weather now (aliases
- *       {@code medium_snow}, {@code heavy_snow}; the automatic cycle resumes afterwards).</li>
+ *   <li>{@code /snowweather <snow|medium|heavy|blizzard|clear>} - forces that weather now
+ *       (aliases {@code medium_snow}, {@code heavy_snow}, {@code clear_day}; the automatic
+ *       cycle resumes afterwards - a clear phase returns to plain snow when it elapses).</li>
  *   <li>{@code /snowweather next} - advances to the next weather type immediately.</li>
  * </ul>
  * Available without an operator level so it can be used in a singleplayer test world with
@@ -31,6 +32,7 @@ public final class SnowWeatherCommand {
                                 .suggest("medium")
                                 .suggest("heavy")
                                 .suggest("blizzard")
+                                .suggest("clear")
                                 .suggest("next")
                                 .buildFuture())
                         .executes(context -> setWeather(context.getSource(),
@@ -49,6 +51,7 @@ public final class SnowWeatherCommand {
                 + " (" + current.name() + "), speed=" + current.speedMultiplier() + "x, density="
                 + current.density() + "x, flowCoherence=" + current.flowCoherence()
                 + ", fogHarshness=" + current.fogHarshness()
+                + ", snowfall=" + current.snowfall()
                 + ", accumulation=" + (interval > 0 ? "every " + interval + " ticks" : "never")
                 + (remaining > 0 ? ", transitioning (" + remaining + " ticks remaining)" : "")), false);
         return 1;
@@ -70,7 +73,7 @@ public final class SnowWeatherCommand {
         SnowWeather.Kind kind = SnowWeather.Kind.parse(input);
         if (kind == null) {
             source.sendFailure(Component.literal("[Snow] Unknown weather '" + input
-                    + "'. Use snow, medium, heavy, blizzard or next."));
+                    + "'. Use snow, medium, heavy, blizzard, clear or next."));
             return 0;
         }
         SnowWeather.force(overworld, kind);

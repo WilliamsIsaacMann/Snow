@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
 import com.snow.core.AtmosphereSky;
+import com.snow.core.CloudDrift;
 import com.snow.menu.MenuWorldController;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -22,48 +23,65 @@ import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Realistic snow-weather cloud decks replacing vanilla's blocky clouds.
  *
  * <p>Vanilla clouds are cancelled for gameplay overworlds and replaced by camera-centered,
- * world-anchored textured cloud layers using procedural tileable RGBA fractal cloud sheets
- * (see {@code Snow/tools/make_cloud_textures.py}):</p>
+ * world-anchored textured cloud layers using tileable RGBA cloud sheets built from real cloud
+ * morphology (see {@code Snow/tools/make_cloud_textures.py}: Worley cellular billows for
+ * stratocumulus, smooth wind-drawn altostratus, ragged dark nimbostratus bases and elongated
+ * scud shreds - not isotropic random noise):</p>
  *
  * <ul>
- *   <li><b>No precipitation (clear weather):</b> nothing is drawn - a clear day sky is
- *       cloudless and a clear night shows the full Milky Way.</li>
- *   <li><b>Plain snow (light snow, harshness 0):</b> broken stratocumulus / altostratus -
- *       soft bright cloud sheets with genuine open sky between them
- *       ({@code clouds_stratus.png}).</li>
- *   <li><b>Medium snow (1/3):</b> thicker altostratus / stratus opacus with fewer breaks
- *       ({@code clouds_medium.png}).</li>
- *   <li><b>Heavy snow (2/3):</b> nimbostratus - a thick, nearly solid gray layer with broad
- *       rolling billows ({@code clouds_heavy.png}).</li>
+ *   <li><b>Clear weather ({@code /snowweather clear}):</b> nothing is drawn - a clear day sky
+ *       is cloudless blue and a clear night shows the full Milky Way.</li>
+ *   <li><b>Plain snow (light snow, harshness 0):</b> broken stratocumulus - cellular clumps in
+ *       banks with genuine open sky between them ({@code clouds_stratus.png}).</li>
+ *   <li><b>Medium snow (1/3):</b> altostratus veil - a continuous soft gray sheet with broad
+ *       rolling billows ({@code clouds_medium.png}).</li>
+ *   <li><b>Heavy snow (2/3):</b> nimbostratus - a thicker dark deck with ragged soft cloud-base
+ *       billows ({@code clouds_heavy.png}).</li>
  *   <li><b>Blizzard (1):</b> dark turbulent storm nimbostratus deck
- *       ({@code clouds_blizzard.png}) plus ragged stratus fractus / pannus scud fragments
- *       ({@code clouds_scud.png}) racing faster below the deck.</li>
+ *       ({@code clouds_blizzard.png}) plus low, fast, ragged stratus fractus / pannus shreds
+ *       ({@code clouds_scud.png}) stretched along the wind.</li>
  * </ul>
  *
- * <p><b>No repeating grid:</b> every deck is composited from three copies of the same sheet,
- * each rotated to a different azimuth (0, 49 and 113 degrees), scaled to a different world tile
- * (1080, 1860 and 3180 blocks) and drifting at a slightly different speed. The dome radius
- * (max 3072 blocks) is smaller than the largest tile and the three rotations/periods never line
- * up, so no repeated blob, row or grid can appear anywhere in the sky; the scud uses its own
- * two-layer rotated composite. Weather transitions crossfade adjacent real cloud types by
- * their weather harshness.</p>
+ * <p><b>Real cloud structure, no repeating grid and no random crosshatch:</b> every cloud sheet
+ * is wind-structured along its texture U axis (cloud banks, rolls and streaks run along the
+ * wind). The renderer composites three copies of each sheet at different world tile scales
+ * (3180, 1860 and 1080 blocks), slightly different rotations around the shared wind heading
+ * (so the structure stays wind-aligned instead of being rotated into random crosshatch) and
+ * different UV offsets; the dome radius (max 3072 blocks) is smaller than the largest tile, so
+ * no repeating grid can appear. The scud uses its own two-layer composite.</p>
  *
- * <p><b>No horizon line / band:</b> cloud layers are drawn with their texture color
- * ({@link AtmosphereSky#cloudTint()} multiplied onto the baked sheet) and their vertex alpha
- * fades smoothly to zero over the lowest {@link AtmosphereSky#CLOUD_HAZE_END_ELEVATION}
- * (~33 degrees) of elevation ({@link AtmosphereSky#cloudHorizonFade(float)}). Distant clouds
- * therefore dissolve gradually into the sky-dome horizon color, which equals the terrain fog
- * color, with no bright horizon-colored fringe and no horizon-parallel edge. The 3D fog
- * volume shells ({@code SnowFogVolumeRenderer}) are drawn later at the tail of the level
- * render and veil the clouds together with everything else in blizzard conditions.</p>
+ * <p><b>Phase-continuous, gentle drift:</b> cloud travel is accumulated incrementally through
+ * {@link CloudDrift} (real tick delta times the current speed) instead of multiplying the
+ * absolute world age by a speed that changes during weather transitions. The old
+ * {@code gameTime * drift(h)} formula slid the whole phase by {@code gameTime * deltaDrift}
+ * during a 200-tick transition, making clouds race wildly and then stop. Speeds are gentle:
+ * 0.022 blocks/tick in plain snow, rising to only 0.038 blocks/tick in blizzard (about 1.7x
+ * plain, slightly above vanilla's 0.03) and 0.032..0.040 for the low scud.</p>
  *
- * <p>Only Overworld gameplay levels are handled (normal worlds and Snow worlds); the
- * title-screen menu world (loading or active), other dimensions and underwater views keep
- * vanilla clouds. All GL state is restored in a finally block.</p>
+ * <p><b>No horizon line / band (aerial perspective):</b> every sheet has a white-RGB
+ * {@code *_mask.png} twin carrying only its coverage alpha. Cloud layers are drawn normally
+ * first (alpha fading out toward the horizon over {@link AtmosphereSky#CLOUD_HAZE_END_ELEVATION},
+ * ~24 degrees) and then the mask pass draws the same wind-aligned coverage in the exact
+ * horizon/fog color with alpha rising toward the horizon ({@link AtmosphereSky#cloudHorizonFade}).
+ * Distant clouds therefore dissolve into haze color while still covering the sky - they never
+ * vanish into a cloud-free band, and no bright horizon-colored fringe or horizon-parallel edge
+ * can appear at day or night. Combined with the sky dome and terrain fog sharing that same
+ * horizon color and stars being extinguished toward the horizon
+ * ({@link AtmosphereSky#starHorizonExtinction}), the low sky blends smoothly into the fogged
+ * terrain.</p>
+ *
+ * <p>Weather transitions crossfade adjacent real cloud types by their weather harshness and
+ * fade the whole deck with the interpolated snowfall amount, so {@code /snowweather clear}
+ * dissolves the clouds smoothly. Only Overworld gameplay levels are handled (normal worlds and
+ * Snow worlds); the title-screen menu world (loading or active), other dimensions and
+ * underwater views keep vanilla clouds. All GL state is restored in a finally block.</p>
  */
 public final class SnowCloudRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -78,28 +96,43 @@ public final class SnowCloudRenderer {
             new ResourceLocation(Constants.MODID, "textures/environment/clouds_blizzard.png");
     private static final ResourceLocation CLOUDS_SCUD =
             new ResourceLocation(Constants.MODID, "textures/environment/clouds_scud.png");
+    private static final ResourceLocation CLOUDS_STRATUS_MASK =
+            new ResourceLocation(Constants.MODID, "textures/environment/clouds_stratus_mask.png");
+    private static final ResourceLocation CLOUDS_MEDIUM_MASK =
+            new ResourceLocation(Constants.MODID, "textures/environment/clouds_medium_mask.png");
+    private static final ResourceLocation CLOUDS_HEAVY_MASK =
+            new ResourceLocation(Constants.MODID, "textures/environment/clouds_heavy_mask.png");
+    private static final ResourceLocation CLOUDS_BLIZZARD_MASK =
+            new ResourceLocation(Constants.MODID, "textures/environment/clouds_blizzard_mask.png");
+    private static final ResourceLocation CLOUDS_SCUD_MASK =
+            new ResourceLocation(Constants.MODID, "textures/environment/clouds_scud_mask.png");
 
     /** Cloud deck altitudes in world blocks (above the terrain and trees). */
     private static final float CLOUD_BASE_HEIGHT = 200.0f;
     private static final float SCUD_BASE_HEIGHT = 186.0f;
-    /** Shared wind direction (radians in the X/Z plane); speeds rise with harshness. */
+    /** Shared wind direction (radians in the X/Z plane); texture U runs along the wind. */
     private static final float WIND_ANGLE_RADIANS = 0.60f;
     private static final float WIND_COS = (float) Math.cos(WIND_ANGLE_RADIANS);
     private static final float WIND_SIN = (float) Math.sin(WIND_ANGLE_RADIANS);
-    private static final float BASE_DRIFT_BLOCKS_PER_TICK = 0.028f;
-    private static final float STORM_DRIFT_BLOCKS_PER_TICK = 0.060f;
-    private static final float SCUD_DRIFT_BLOCKS_PER_TICK = 0.100f;
-    private static final float SCUD_STORM_DRIFT_BLOCKS_PER_TICK = 0.100f;
+    /**
+     * Gentle cloud speeds in blocks per tick: plain snow 0.022 (about vanilla's 0.03), rising
+     * only to 0.038 in blizzard (~1.7x plain instead of the old 0.088 = 3.1x plain). With the
+     * phase-continuous {@link CloudDrift} accumulator transitions change only the slope.
+     */
+    private static final float BASE_DRIFT_BLOCKS_PER_TICK = 0.022f;
+    private static final float STORM_DRIFT_BLOCKS_PER_TICK = 0.016f;
+    private static final float SCUD_DRIFT_BLOCKS_PER_TICK = 0.032f;
+    private static final float SCUD_STORM_DRIFT_BLOCKS_PER_TICK = 0.008f;
     /** Dome radius fraction of the projection far plane (always inside it) and hard cap. */
     private static final float DOME_RADIUS_FRACTION = 0.92f;
     private static final float MAX_DOME_RADIUS = 3072.0f;
     /**
      * Dome elevation bands (radians) from just below the horizon up to the zenith. Denser near
-     * the horizon where the wide haze alpha ramp runs.
+     * the horizon where the haze fade alpha ramp runs.
      */
     private static final float[] ELEVATIONS = {
-            -0.02f, 0.0f, 0.05f, 0.10f, 0.16f, 0.23f, 0.31f, 0.40f, 0.50f,
-            AtmosphereSky.CLOUD_HAZE_END_ELEVATION, 0.68f, 0.82f, 1.00f, 1.24f,
+            -0.02f, 0.0f, 0.05f, 0.10f, 0.16f, 0.23f, 0.31f, 0.36f,
+            AtmosphereSky.CLOUD_HAZE_END_ELEVATION, 0.56f, 0.72f, 0.92f, 1.18f,
             (float) (Math.PI / 2.0d)};
     /** Cap on ray-to-cloud-plane distance for UV projection near the horizon. */
     private static final float MAX_UV_RAY_DISTANCE = 6000.0f;
@@ -114,25 +147,39 @@ public final class SnowCloudRenderer {
 
     /**
      * One compositing layer of a cloud deck: a world tile size in blocks, a rotation of the
-     * planar world projection (radians), the layer alpha scale and a drift-speed multiplier.
-     * The three deck layers use unrelated periods, rotations and drift speeds so the
-     * composited sky never repeats in a visible grid.
+     * planar world projection around the shared wind heading (radians), the layer alpha scale,
+     * a drift-speed multiplier, and fixed UV offsets that decorrelate the overlapping copies.
      */
     private record CloudLayer(float tileBlocks, float rotationRadians, float alphaScale,
-                              float driftScale) {
+                              float driftScale, float offsetU, float offsetV) {
     }
 
-    /** Three rotated, differently scaled and differently drifting layers for every deck. */
+    /**
+     * Three wind-aligned, differently scaled and differently drifting layers for every deck.
+     * Rotations are all {@code -WIND_ANGLE} plus a small variation so the texture's
+     * wind-stretched cloud banks stay aligned with the drift direction and overlap like real
+     * layered cloud streets instead of crosshatching at unrelated angles.
+     */
     private static final CloudLayer[] DECK_LAYERS = {
-            new CloudLayer(3180.0f, 1.97f, 0.58f, 1.16f),
-            new CloudLayer(1860.0f, 0.86f, 0.72f, 0.82f),
-            new CloudLayer(1080.0f, 0.00f, 0.86f, 1.00f),
+            new CloudLayer(3180.0f, -WIND_ANGLE_RADIANS + 0.10f, 0.58f, 1.16f, 0.37f, 0.61f),
+            new CloudLayer(1860.0f, -WIND_ANGLE_RADIANS - 0.06f, 0.72f, 0.82f, 0.13f, 0.79f),
+            new CloudLayer(1080.0f, -WIND_ANGLE_RADIANS + 0.02f, 0.86f, 1.00f, 0.52f, 0.23f),
     };
-    /** Two low, fast, ragged layers for stratus fractus / pannus scud. */
+    /** Two low, ragged, wind-stretched layers for stratus fractus / pannus scud. */
     private static final CloudLayer[] SCUD_LAYERS = {
-            new CloudLayer(1310.0f, 1.45f, 0.55f, 1.06f),
-            new CloudLayer(720.0f, 0.35f, 0.66f, 1.22f),
+            new CloudLayer(1310.0f, -WIND_ANGLE_RADIANS + 0.08f, 0.55f, 1.06f, 0.29f, 0.47f),
+            new CloudLayer(720.0f, -WIND_ANGLE_RADIANS - 0.04f, 0.66f, 1.22f, 0.71f, 0.18f),
     };
+
+    /** Phase-continuous wind travel accumulators (render thread only). */
+    private static final CloudDrift DECK_DRIFT = new CloudDrift();
+    private static final CloudDrift SCUD_DRIFT = new CloudDrift();
+
+    /** One active deck draw: normal sheet + haze-mask twin, layers and compositing weight. */
+    private record ActiveDeck(ResourceLocation texture, ResourceLocation mask, CloudLayer[] layers,
+                              float altitude, float radiusFraction, float weight, float brightness,
+                              double travelBlocks) {
+    }
 
     private static boolean activationLogged;
     private static boolean lastLoggedManaged;
@@ -206,7 +253,48 @@ public final class SnowCloudRenderer {
             return;
         }
         double gameTime = (double) level.getGameTime() + (double) partialTick;
-        AtmosphereSky.RGB tint = colors.cloudTint();
+
+        // Phase-continuous wind travel: integrate the real tick delta * current speed once
+        // per frame; weather transitions (and clear weather) only change the slope.
+        float deckDriftRate = BASE_DRIFT_BLOCKS_PER_TICK + STORM_DRIFT_BLOCKS_PER_TICK * h;
+        double deckTravel = DECK_DRIFT.advance(gameTime, deckDriftRate);
+        float scudDriftRate = SCUD_DRIFT_BLOCKS_PER_TICK + SCUD_STORM_DRIFT_BLOCKS_PER_TICK * h;
+        double scudTravel = SCUD_DRIFT.advance(gameTime, scudDriftRate);
+
+        List<ActiveDeck> active = new ArrayList<>(4);
+        // Real-world snow cloud types by weather harshness, crossfading adjacent types so
+        // transitions never pop: broken stratocumulus -> altostratus -> nimbostratus ->
+        // dark blizzard nimbostratus. The deck weight also scales with the interpolated
+        // snowfall, so clear<->snow transitions dissolve the clouds smoothly.
+        if (h <= TIER_MEDIUM) {
+            float t = h / TIER_MEDIUM;
+            addDeck(active, CLOUDS_STRATUS, CLOUDS_STRATUS_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
+                    1.0f, (1.0f - t) * snow, 1.0f, deckTravel);
+            addDeck(active, CLOUDS_MEDIUM, CLOUDS_MEDIUM_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
+                    1.0f, t * snow, 1.0f, deckTravel);
+        } else if (h <= TIER_HEAVY) {
+            float t = (h - TIER_MEDIUM) / (TIER_HEAVY - TIER_MEDIUM);
+            addDeck(active, CLOUDS_MEDIUM, CLOUDS_MEDIUM_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
+                    1.0f, (1.0f - t) * snow, 1.0f, deckTravel);
+            addDeck(active, CLOUDS_HEAVY, CLOUDS_HEAVY_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
+                    1.0f, t * snow, 1.0f, deckTravel);
+        } else {
+            float t = (h - TIER_HEAVY) / (1.0f - TIER_HEAVY);
+            addDeck(active, CLOUDS_HEAVY, CLOUDS_HEAVY_MASK, DECK_LAYERS, CLOUD_BASE_HEIGHT,
+                    1.0f, (1.0f - t) * snow, 1.0f, deckTravel);
+            addDeck(active, CLOUDS_BLIZZARD, CLOUDS_BLIZZARD_MASK, DECK_LAYERS,
+                    CLOUD_BASE_HEIGHT, 1.0f, t * snow, 1.0f, deckTravel);
+        }
+        // Ragged stratus fractus / pannus scud: darker, lower ragged shreds under the heavy
+        // nimbostratus / blizzard deck.
+        float scud = smoothstep(0.50f, 0.95f, h);
+        if (scud > 0.02f) {
+            addDeck(active, CLOUDS_SCUD, CLOUDS_SCUD_MASK, SCUD_LAYERS, SCUD_BASE_HEIGHT, 0.90f,
+                    scud * snow, 0.78f, scudTravel);
+        }
+        if (active.isEmpty()) {
+            return;
+        }
 
         float[] previousColor = RenderSystem.getShaderColor();
         float previousRed = previousColor[0];
@@ -223,44 +311,15 @@ public final class SnowCloudRenderer {
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
 
-            // Real-world snow cloud types by weather harshness, crossfading adjacent types so
-            // transitions never pop: broken stratus -> thicker stratus -> nimbostratus ->
-            // blizzard nimbostratus.
-            float drift = BASE_DRIFT_BLOCKS_PER_TICK + STORM_DRIFT_BLOCKS_PER_TICK * h;
-            if (h <= TIER_MEDIUM) {
-                float t = h / TIER_MEDIUM;
-                drawTier(CLOUDS_STRATUS, DECK_LAYERS, CLOUD_BASE_HEIGHT, 1.0f, (1.0f - t) * snow,
-                        tint, gameTime, drift, domeRadius, camX, camY, camZ);
-                if (t > 0.001f) {
-                    drawTier(CLOUDS_MEDIUM, DECK_LAYERS, CLOUD_BASE_HEIGHT, 1.0f, t * snow,
-                            tint, gameTime, drift, domeRadius, camX, camY, camZ);
-                }
-            } else if (h <= TIER_HEAVY) {
-                float t = (h - TIER_MEDIUM) / (TIER_HEAVY - TIER_MEDIUM);
-                drawTier(CLOUDS_MEDIUM, DECK_LAYERS, CLOUD_BASE_HEIGHT, 1.0f, (1.0f - t) * snow,
-                        tint, gameTime, drift, domeRadius, camX, camY, camZ);
-                if (t > 0.001f) {
-                    drawTier(CLOUDS_HEAVY, DECK_LAYERS, CLOUD_BASE_HEIGHT, 1.0f, t * snow,
-                            tint, gameTime, drift, domeRadius, camX, camY, camZ);
-                }
-            } else {
-                float t = (h - TIER_HEAVY) / (1.0f - TIER_HEAVY);
-                drawTier(CLOUDS_HEAVY, DECK_LAYERS, CLOUD_BASE_HEIGHT, 1.0f, (1.0f - t) * snow,
-                        tint, gameTime, drift, domeRadius, camX, camY, camZ);
-                if (t > 0.001f) {
-                    drawTier(CLOUDS_BLIZZARD, DECK_LAYERS, CLOUD_BASE_HEIGHT, 1.0f, t * snow,
-                            tint, gameTime, drift, domeRadius, camX, camY, camZ);
-                }
+            // Pass 1: shaded cloud texture with normal tint, alpha fading out toward horizon.
+            for (ActiveDeck deck : active) {
+                drawDeckPass(deck, false, colors, domeRadius, camX, camY, camZ);
             }
-
-            // Ragged stratus fractus / pannus scud: darker, lower and faster ragged fragments
-            // under the heavy nimbostratus / blizzard deck.
-            float scud = smoothstep(0.50f, 0.95f, h);
-            if (scud > 0.02f) {
-                float scudDrift = SCUD_DRIFT_BLOCKS_PER_TICK
-                        + SCUD_STORM_DRIFT_BLOCKS_PER_TICK * h;
-                drawTier(CLOUDS_SCUD, SCUD_LAYERS, SCUD_BASE_HEIGHT, 0.90f, scud * snow,
-                        tint.scale(0.78f), gameTime, scudDrift, domeRadius, camX, camY, camZ);
+            // Pass 2: aerial-perspective haze mask in the horizon/fog color: the same cloud
+            // coverage becomes opaque haze color toward the horizon, so the deck merges into
+            // the fogged horizon instead of disappearing into a cloud-free band.
+            for (ActiveDeck deck : active) {
+                drawDeckPass(deck, true, colors, domeRadius, camX, camY, camZ);
             }
         } finally {
             RenderSystem.defaultBlendFunc();
@@ -275,43 +334,56 @@ public final class SnowCloudRenderer {
         }
     }
 
-    /** Draws every rotated/scaled compositing layer of one cloud sheet. */
-    private static void drawTier(ResourceLocation texture, CloudLayer[] layers, float altitude,
-                                 float radiusFraction, float weight, AtmosphereSky.RGB tint,
-                                 double gameTimeTicks, float driftBlocksPerTick,
-                                 float domeRadius, double camX, double camY, double camZ) {
-        if (weight <= 0.001f) {
+    private static void addDeck(List<ActiveDeck> active, ResourceLocation texture,
+                                ResourceLocation mask, CloudLayer[] layers, float altitude,
+                                float radiusFraction, float weight, float brightness,
+                                double travelBlocks) {
+        float clampedWeight = clamp01(weight);
+        if (clampedWeight <= 0.001f) {
             return;
         }
-        for (CloudLayer layer : layers) {
-            drawDeckLayer(texture, layer, altitude, radiusFraction, weight, tint,
-                    gameTimeTicks, driftBlocksPerTick, domeRadius, camX, camY, camZ);
+        active.add(new ActiveDeck(texture, mask, layers, altitude, radiusFraction, clampedWeight,
+                brightness, travelBlocks));
+    }
+
+    /** Draws every wind-aligned compositing layer of one deck as either normal or haze pass. */
+    private static void drawDeckPass(ActiveDeck deck, boolean hazePass,
+                                     AtmosphereSky.SkyColors colors, float domeRadius,
+                                     double camX, double camY, double camZ) {
+        ResourceLocation texture = hazePass ? deck.mask() : deck.texture();
+        AtmosphereSky.RGB color = hazePass ? colors.horizon()
+                : colors.cloudTint().scale(deck.brightness());
+        for (CloudLayer layer : deck.layers()) {
+            drawDeckLayer(texture, layer, deck.altitude(), deck.radiusFraction(), deck.weight(),
+                    color, deck.travelBlocks(), domeRadius, camX, camY, camZ, hazePass);
         }
     }
 
     /**
      * Draws one rotated, world-anchored cloud layer. Planar UVs are projected onto the cloud
-     * altitude and rotated by the layer's azimuth so the composite never repeats; vertex alpha
-     * fades smoothly to zero toward the horizon over the wide
-     * {@link AtmosphereSky#cloudHorizonFade(float)} band, while the color stays the pure cloud
-     * tint multiplied onto the sheet (no bright horizon-colored fringe, no horizon line).
+     * altitude, rotated so texture U runs along the wind, offset per layer and shifted by the
+     * phase-continuous accumulated wind travel. Normal passes fade alpha out toward the horizon
+     * while the haze pass fades its horizon-colored coverage in over the same elevation band.
      */
     private static void drawDeckLayer(ResourceLocation texture, CloudLayer layer, float altitude,
-                                      float radiusFraction, float weight, AtmosphereSky.RGB cloudTint,
-                                      double gameTimeTicks, float driftBlocksPerTick,
-                                      float domeRadius, double camX, double camY, double camZ) {
+                                      float radiusFraction, float weight,
+                                      AtmosphereSky.RGB color, double travelBlocks,
+                                      float domeRadius, double camX, double camY, double camZ,
+                                      boolean hazePass) {
         float alphaScale = clamp01(layer.alphaScale()) * clamp01(weight);
         if (alphaScale <= 0.02f) {
             return;
         }
         float layerRadius = domeRadius * radiusFraction;
         float relativeY = Math.max(24.0f, altitude - (float) camY);
-        double driftBlocks = gameTimeTicks * (double) (driftBlocksPerTick * layer.driftScale());
+        double driftBlocks = travelBlocks * (double) layer.driftScale();
         double driftX = driftBlocks * (double) WIND_COS;
         double driftZ = driftBlocks * (double) WIND_SIN;
         double cosRotation = Math.cos((double) layer.rotationRadians());
         double sinRotation = Math.sin((double) layer.rotationRadians());
         double tileBlocks = (double) layer.tileBlocks();
+        float offsetU = layer.offsetU();
+        float offsetV = layer.offsetV();
 
         RenderSystem.setShaderTexture(0, texture);
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
@@ -320,20 +392,28 @@ public final class SnowCloudRenderer {
         for (int ring = 0; ring + 1 < ELEVATIONS.length; ring++) {
             float elev0 = ELEVATIONS[ring];
             float elev1 = ELEVATIONS[ring + 1];
-            float alpha0 = alphaScale * cloudFadeIn(elev0);
-            float alpha1 = alphaScale * cloudFadeIn(elev1);
+            float profile0 = hazePass ? AtmosphereSky.cloudHorizonFade(elev0)
+                    : 1.0f - AtmosphereSky.cloudHorizonFade(elev0);
+            float profile1 = hazePass ? AtmosphereSky.cloudHorizonFade(elev1)
+                    : 1.0f - AtmosphereSky.cloudHorizonFade(elev1);
+            float alpha0 = alphaScale * profile0;
+            float alpha1 = alphaScale * profile1;
             if (alpha0 <= 0.095f && alpha1 <= 0.095f) {
                 continue; // shader discards alpha < 0.1; nothing of this band can be visible
             }
             for (int segment = 0; segment < SEGMENTS; segment++) {
                 emitCloudVertex(buffer, elev0, segment, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, cloudTint, alpha0);
+                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
+                        color, alpha0);
                 emitCloudVertex(buffer, elev0, segment + 1, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, cloudTint, alpha0);
+                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
+                        color, alpha0);
                 emitCloudVertex(buffer, elev1, segment + 1, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, cloudTint, alpha1);
+                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
+                        color, alpha1);
                 emitCloudVertex(buffer, elev1, segment, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, cloudTint, alpha1);
+                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
+                        color, alpha1);
             }
         }
         BufferUploader.drawWithShader(buffer.end());
@@ -343,6 +423,7 @@ public final class SnowCloudRenderer {
                                         float layerRadius, float relativeY,
                                         double camX, double camZ, double driftX, double driftZ,
                                         double cosRotation, double sinRotation, double tileBlocks,
+                                        float offsetU, float offsetV,
                                         AtmosphereSky.RGB color, float alpha) {
         double cosElevation = Math.cos((double) elevation);
         double sinElevation = Math.sin((double) elevation);
@@ -352,22 +433,17 @@ public final class SnowCloudRenderer {
         float y = (float) (sinElevation * (double) layerRadius);
         float z = (float) (dirZ * (double) layerRadius);
         // Ray-to-cloud-plane intersection distance for world-anchored planar UVs, capped near
-        // the horizon where the wide alpha ramp already dissolves the layer into the sky.
+        // the horizon where the haze already dissolves the layer into the fog color.
         float uvDistance = Math.min(relativeY / Math.max((float) sinElevation, 0.02f),
                 MAX_UV_RAY_DISTANCE);
         double worldX = camX + dirX * (double) uvDistance + driftX;
         double worldZ = camZ + dirZ * (double) uvDistance + driftZ;
-        float u = (float) ((worldX * cosRotation - worldZ * sinRotation) / tileBlocks);
-        float v = (float) ((worldX * sinRotation + worldZ * cosRotation) / tileBlocks);
+        float u = (float) ((worldX * cosRotation - worldZ * sinRotation) / tileBlocks) + offsetU;
+        float v = (float) ((worldX * sinRotation + worldZ * cosRotation) / tileBlocks) + offsetV;
         buffer.vertex(x, y, z)
                 .uv(u, v)
                 .color(color.r(), color.g(), color.b(), clamp01(alpha))
                 .endVertex();
-    }
-
-    /** 0 at/below the horizon, rising smoothly to 1 at and above the haze end elevation. */
-    private static float cloudFadeIn(float elevation) {
-        return 1.0f - AtmosphereSky.cloudHorizonFade(elevation);
     }
 
     private static float smoothstep(float edge0, float edge1, float x) {
@@ -393,21 +469,24 @@ public final class SnowCloudRenderer {
         activationLogged = true;
         lastLoggedManaged = managed;
         lastLoggedKind = kind;
+        float h = clamp01(harshness);
         LOGGER.info("[snow] realistic cloud deck active: regime={} kind={} harshness={} "
                         + "snowfall={} cloudType={} scudAlpha={} compositeLayers={} "
-                        + "tiles=[{}, {}, {}] rotationsDeg=[{}, {}, {}] hazeFadeDegrees={} "
-                        + "driftBlocksPerTick={} cloudTint=({}, {}, {}) horizon=({}, {}, {}) "
-                        + "replacesVanillaClouds=true",
+                        + "tiles=[{}, {}, {}] windAligned=true rotationsDeg=[{}, {}, {}] "
+                        + "hazeFadeDegrees={} horizonHazeCoverage=true driftPhaseContinuous=true "
+                        + "driftBlocksPerTick={} scudDriftBlocksPerTick={} "
+                        + "cloudTint=({}, {}, {}) horizon=({}, {}, {}) replacesVanillaClouds=true",
                 regime, kind, harshness, snowfall,
                 managed ? ClientSnowWeather.targetKind().name() : "RAIN_THUNDER_TIERED",
-                smoothstep(0.50f, 0.95f, clamp01(harshness)), DECK_LAYERS.length,
+                smoothstep(0.50f, 0.95f, h), DECK_LAYERS.length,
                 (int) DECK_LAYERS[0].tileBlocks(), (int) DECK_LAYERS[1].tileBlocks(),
                 (int) DECK_LAYERS[2].tileBlocks(),
                 Math.toDegrees(DECK_LAYERS[0].rotationRadians()),
                 Math.toDegrees(DECK_LAYERS[1].rotationRadians()),
                 Math.toDegrees(DECK_LAYERS[2].rotationRadians()),
                 Math.toDegrees((double) AtmosphereSky.CLOUD_HAZE_END_ELEVATION),
-                BASE_DRIFT_BLOCKS_PER_TICK + STORM_DRIFT_BLOCKS_PER_TICK * clamp01(harshness),
+                BASE_DRIFT_BLOCKS_PER_TICK + STORM_DRIFT_BLOCKS_PER_TICK * h,
+                SCUD_DRIFT_BLOCKS_PER_TICK + SCUD_STORM_DRIFT_BLOCKS_PER_TICK * h,
                 colors.cloudTint().r(), colors.cloudTint().g(), colors.cloudTint().b(),
                 colors.horizon().r(), colors.horizon().g(), colors.horizon().b());
     }

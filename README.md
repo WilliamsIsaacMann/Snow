@@ -334,8 +334,12 @@ Regenerate the JSON files with `python3 tools/make_snow_worldgen.py`.
   never accumulate. The speed change works by temporarily scaling the renderer's `ticks`
   field / fractional `partialTicks` inside the controlled vanilla pass(es) (restored
   afterwards). `/snowweather` shows the current type (including remaining transition ticks);
-  `/snowweather <snow|medium|heavy|blizzard|next>` forces a type or advances the cycle
-  immediately for testing.
+  `/snowweather <snow|medium|heavy|blizzard|clear|next>` forces a type (aliases
+  `medium_snow`, `heavy_snow`, `clear_day`) or advances the cycle immediately for testing.
+  `/snowweather clear` gives a clear day: no snowfall, no clouds, no fog volume, clean 20 km
+  visibility, blue cloudless sky and the full Milky Way at night; the clear phase lasts
+  `clearMinTicks..clearMaxTicks` (default 6000-12000 ticks) and then returns to plain snow.
+  Every `/snowweather` option is listed in the command's tab completion.
 - **Static snow cover** (`TopLeafSnowDecorator` + `SnowCoverFeature` at worldgen, plus
   `SnowAccumulator` dressing pass): the first 5 blocks above every grass block are filled
   unconditionally with snow blocks (burying any tree parts inside that band) plus one snow
@@ -519,6 +523,69 @@ organized."
   scaled, differently drifting copies so no periodic pattern can form in the dome (largest
   tile 3180 blocks > dome radius 1884 at RD32; verified with composite preview renders and a
   full-sky simulation showing no horizon band day or night).
+
+### Round 19 feedback fixes (2026-12-29)
+
+User feedback after round 18: "hmm sky line still present, cloud movement too fast during
+transitions or too fast for blizzard, and also, the clouds still feel like randomly generated
+rather than real clouds, also add a command for snowweather clear for clear day."
+
+- **Sky line at night was a bright starry horizon band**: with the 33-degree alpha-only cloud
+  fade, the lowest sky revealed the sky-dome horizon colour plus the full additive star field
+  unoccluded; at night that band was ~2x brighter than the cloud deck above it (simulated
+  lower-sky luminance ~80 vs ~40) with a visible upper edge where the clouds began. Round 19
+  fixes it on three fronts:
+  1. **Star horizon extinction** (`AtmosphereSky.starHorizonExtinction`,
+     `STAR_EXTINCTION_START_Y = 0.02`, `STAR_EXTINCTION_FULL_Y = 0.30`): star vertex brightness
+     (additive RGB, not alpha - the core shader discards alpha < 0.1, which would make a hard
+     star cut-off line) fades smoothly to 0 at the horizon, so stars/Milky Way never pile up
+     into a bright band; below the horizon they vanish. Stars remain full strength above
+     ~17.5 degrees elevation and the Milky Way still shows in the real cloud gaps.
+  2. **Aerial-perspective haze mask pass** (new `clouds_*_mask.png` white-RGB twins carrying
+     only the coverage alpha): after the shaded cloud pass, `SnowCloudRenderer` draws the same
+     wind-aligned cloud coverage in the exact horizon/fog colour with alpha rising toward the
+     horizon (`AtmosphereSky.cloudHorizonFade`, now `CLOUD_HAZE_END_ELEVATION = 0.42 rad`
+     ~24 degrees). Distant clouds therefore dissolve into haze colour while still covering the
+     sky - they no longer vanish into a cloud-free band, so there is no horizon-parallel edge
+     or bright fringe at day or night.
+  3. The previously accepted sky/fog palette and 3D fog volume are unchanged.
+- **Cloud speed / transition race fixed**: cloud drift was `gameTimeTicks * speed(h)`; with a
+  real world age any weather transition changed phase by `gameTime * deltaSpeed` (hundreds to
+  thousands of blocks), so clouds visibly raced and then stopped. New pure
+  `core/CloudDrift` accumulates wind travel incrementally (`realTickDelta * currentSpeed`,
+  clamped to 20 ticks/frame, reseeded on tick restart) so transitions only change the slope.
+  Speeds are gentler: plain snow 0.022 blocks/tick (about vanilla's 0.03), blizzard 0.038
+  (was 0.088 = 3.1x plain, now 1.7x), scud 0.032-0.040 (was 0.100). Unit tests in
+  `CloudDriftTest`.
+- **Real cloud morphology instead of noise**: `tools/make_cloud_textures.py` was rewritten to
+  build periodic Worley cellular fields and type-specific structure:
+  - plain snow: broken **stratocumulus** - rounded cellular clumps in banks with genuine
+    clear-sky lanes;
+  - medium: **altostratus** continuous soft gray veil with broad rolling billows;
+  - heavy: **nimbostratus** ragged dark cloud-base billows;
+  - blizzard: darker turbulent storm nimbostratus deck;
+  - scud: wind-stretched tattered stratus fractus / pannus shreds.
+  Lighting is baked from a blurred cloud-top height field (sun from upper-left: bright
+  billows, grey thick bases, white thin edges). The renderer now aligns every deck layer's
+  texture U axis with the wind (`-WIND_ANGLE + small variation` instead of 0/49/113 degrees),
+  decorrelates overlapping layers with UV offsets, and keeps the scale/tile anti-repetition
+  (3180/1860/1080 blocks, dome smaller than the largest tile). Also fixed `band_noise`'s
+  anisotropy convention (`stretch_x > 1` now stretches features along X).
+- **`/snowweather clear`** (also `clear_day`, `sunny`, `sun`): new command-only
+  `SnowWeather.Kind.CLEAR` (never in the automatic cycle; after `clearMinTicks..clearMaxTicks`,
+  new config v10 fields 6000-12000, the cycle resumes at plain snow). The server forces
+  vanilla `setWeatherParameters(lock, 0, false, false)` while clear (and clears vanilla rain
+  if it drifts back); client visuals are driven by a new interpolated `View.snowfall()`
+  (1 for snow types, 0 for clear) instead of vanilla's 100-tick binary rainLevel, so the sky
+  palette, clouds, snow sheets, slanted canopy, terrain fog visibility (clear/snow blend is now
+  linear in Beer-Lambert extinction, not visibility, so fog stays dense until snow has faded),
+  3D fog volume and fog colour all fade smoothly over the configured 200-tick transition.
+  Weather network protocol bumped to v2.
+- **Verification**: `AtmosphereSkyTest` (star extinction + haze), `WeatherFogTest` (extinction
+  blend), new `CloudDriftTest`, plus all existing suites green in CI. Simulated 70-degree
+  day/night sky views (dome + haze mask + star extinction + flat fogged terrain) show smooth
+  horizon convergence with no line and cloud shapes reading as stratocumulus / altostratus /
+  nimbostratus / blizzard decks.
 
 ## Logging (mandatory convention)
 

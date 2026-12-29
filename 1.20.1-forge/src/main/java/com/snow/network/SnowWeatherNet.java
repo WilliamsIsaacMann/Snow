@@ -18,7 +18,7 @@ import org.slf4j.Logger;
  */
 public final class SnowWeatherNet {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final String PROTOCOL_VERSION = "1";
+    private static final String PROTOCOL_VERSION = "2";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Constants.MODID, "weather"),

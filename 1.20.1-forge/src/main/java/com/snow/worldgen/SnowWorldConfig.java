@@ -26,7 +26,7 @@ public final class SnowWorldConfig {
     private static volatile SnowWorldConfig current = new SnowWorldConfig();
 
     /** Version of the config schema; older files are migrated to the new defaults. */
-    public static final int CURRENT_VERSION = 9;
+    public static final int CURRENT_VERSION = 10;
     public int configVersion = CURRENT_VERSION;
 
     /** Snow layers placed above each generated snow block (default 1 = a single thin layer). */
@@ -76,6 +76,9 @@ public final class SnowWorldConfig {
     public int heavySnowMaxTicks = 6000;
     public int blizzardMinTicks = 1500;
     public int blizzardMaxTicks = 3000;
+    /** Clear-weather phase duration after {@code /snowweather clear} (returns to snow). */
+    public int clearMinTicks = 6000;
+    public int clearMaxTicks = 12000;
     /**
      * Smooth weather transition duration in ticks. When the cycle (or a command) switches from
      * one weather type to another, speed, density/texture, flow direction and accumulation rate
@@ -156,6 +159,12 @@ public final class SnowWorldConfig {
                         loaded.blizzardAccumulationIntervalTicks = 10;
                         loaded.blizzardAccumulationAttemptsPerInterval = 4096;
                     }
+                    if (loaded.configVersion < 10) {
+                        // v9 -> v10: command-only clear weather phase duration (5-10 minutes,
+                        // then the cycle resumes at plain snow).
+                        loaded.clearMinTicks = 6000;
+                        loaded.clearMaxTicks = 12000;
+                    }
                     loaded.configVersion = CURRENT_VERSION;
                     migrated = true;
                     writeFile = true;
@@ -184,7 +193,7 @@ public final class SnowWorldConfig {
                             + "attemptsPerInterval={} blizzardAttemptsPerInterval={} "
                             + "accumulationSpread=ALL_LOADED_CHUNKS "
                             + "accumulationTicks(medium={} heavy={} blizzard={}) durations(snow={}-{} "
-                            + "medium={}-{} heavy={}-{} blizzard={}-{}) transitionTicks={} "
+                            + "medium={}-{} heavy={}-{} blizzard={}-{} clear={}-{}) transitionTicks={} "
                             + "weatherParticles=NONE",
                     loaded.initialSnowLayers, loaded.maxSnowBlocks, loaded.minLayersToGrow,
                     loaded.accumulationAttemptsPerInterval, loaded.blizzardAccumulationAttemptsPerInterval,
@@ -194,6 +203,7 @@ public final class SnowWorldConfig {
                     loaded.mediumSnowMinTicks, loaded.mediumSnowMaxTicks,
                     loaded.heavySnowMinTicks, loaded.heavySnowMaxTicks,
                     loaded.blizzardMinTicks, loaded.blizzardMaxTicks,
+                    loaded.clearMinTicks, loaded.clearMaxTicks,
                     loaded.weatherTransitionTicks);
         } catch (Throwable failure) {
             LOGGER.error("[snow] failed to load config/snow-world.json - keeping defaults", failure);
@@ -222,6 +232,8 @@ public final class SnowWorldConfig {
         this.heavySnowMaxTicks = clamp(this.heavySnowMaxTicks, this.heavySnowMinTicks, 1_000_000);
         this.blizzardMinTicks = clamp(this.blizzardMinTicks, 100, 1_000_000);
         this.blizzardMaxTicks = clamp(this.blizzardMaxTicks, this.blizzardMinTicks, 1_000_000);
+        this.clearMinTicks = clamp(this.clearMinTicks, 100, 1_000_000);
+        this.clearMaxTicks = clamp(this.clearMaxTicks, this.clearMinTicks, 1_000_000);
         this.weatherTransitionTicks = clamp(this.weatherTransitionTicks, 0, 12000);
         this.iceTintRed = clamp01(this.iceTintRed);
         this.iceTintGreen = clamp01(this.iceTintGreen);

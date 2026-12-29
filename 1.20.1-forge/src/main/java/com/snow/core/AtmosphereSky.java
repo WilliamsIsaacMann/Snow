@@ -62,7 +62,17 @@ public final class AtmosphereSky {
      * bright fringe or a visible horizon-parallel line.
      */
     public static final float CLOUD_HAZE_START_ELEVATION = 0.0f;
-    public static final float CLOUD_HAZE_END_ELEVATION = 0.58f;
+    public static final float CLOUD_HAZE_END_ELEVATION = 0.42f;
+    /**
+     * Vertical direction (sin elevation) below which stars are fully extinguished by the
+     * atmosphere/haze. Real stars vanish in the thick low air: the ray passes through many air
+     * masses of haze and snowfall. Extinction ramps smoothly from 0 at/below this value to 1
+     * at {@link #STAR_EXTINCTION_FULL_Y} (~17.5 degrees elevation), eliminating the bright
+     * horizon-parallel star band that appeared under the fading night cloud deck.
+     */
+    public static final float STAR_EXTINCTION_START_Y = 0.02f;
+    /** Vertical direction at and above which stars shine at full strength. */
+    public static final float STAR_EXTINCTION_FULL_Y = 0.30f;
     /** Star transmission factor at plain snow (h=0) before any cloud-alpha occlusion. */
     private static final float SNOW_STAR_TRANSMISSION_LIGHT = 0.90f;
     /** Star transmission factor at blizzard (h=1) before any cloud-alpha occlusion. */
@@ -219,8 +229,12 @@ public final class AtmosphereSky {
     /**
      * Fraction by which cloud layers are faded toward invisibility at a view elevation
      * (radians): 1 at/below the horizon (clouds seamlessly merge into the horizon/fog color),
-     * smoothly falling to 0 at {@link #CLOUD_HAZE_END_ELEVATION} (~33 degrees). Because the
+     * smoothly falling to 0 at {@link #CLOUD_HAZE_END_ELEVATION} (~24 degrees). Because the
      * fade is wide and smooth, the cloud deck has no horizon-parallel edge or bright band.
+     * The cloud renderer uses the same factor twice: cloud alpha fades out near the horizon
+     * while a white-coverage mask painted in the horizon/fog color fades in (aerial
+     * perspective), so distant clouds dissolve into haze color instead of vanishing into a
+     * cloud-free band.
      */
     public static float cloudHorizonFade(float elevation) {
         if (!Float.isFinite(elevation)) {
@@ -230,6 +244,22 @@ public final class AtmosphereSky {
         float t = clamp01((elevation - CLOUD_HAZE_START_ELEVATION) / span);
         float smooth = t * t * (3.0f - 2.0f * t);
         return 1.0f - smooth;
+    }
+
+    /**
+     * Atmospheric extinction of starlight for a view direction's vertical component
+     * ({@code sin(elevation)}): 0 at and below the horizon (stars are invisible in the haze and
+     * below the ground plane) rising smoothly to 1 at {@link #STAR_EXTINCTION_FULL_Y} (~17.5
+     * degrees). Applied to the star field's vertex brightness so the additive Milky Way never
+     * forms a bright horizon band beneath the cloud deck.
+     */
+    public static float starHorizonExtinction(float directionY) {
+        if (!Float.isFinite(directionY)) {
+            return 0.0f;
+        }
+        float span = STAR_EXTINCTION_FULL_Y - STAR_EXTINCTION_START_Y;
+        float t = clamp01((directionY - STAR_EXTINCTION_START_Y) / span);
+        return t * t * (3.0f - 2.0f * t);
     }
 
     /**
