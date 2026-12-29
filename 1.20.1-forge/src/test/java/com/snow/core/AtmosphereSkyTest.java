@@ -236,13 +236,14 @@ class AtmosphereSkyTest {
         assertEquals(1.0f, medium.mediumWeight(), 0.0001f);
         // Clear <-> snow transition keeps the same cloud field: clear+stratus always sum to 1
         // so a cloud sheet is never absent (clumps grow/shrink, they never pop out).
-        float previousClear = 2.0f;
+        float previousClear = -1.0f;
         for (int i = 0; i <= 20; i++) {
             float fair = i / 20.0f;
             AtmosphereSky.CloudSheetWeights w = AtmosphereSky.cloudSheetWeights(fair, 0.0f);
             assertEquals(1.0f, w.clearWeight() + w.stratusWeight(), 0.0001f,
                     "the light cloud tier must always keep a full sheet weight");
-            assertTrue(w.clearWeight() <= previousClear + 0.0001f);
+            assertTrue(w.clearWeight() >= previousClear - 0.0001f,
+                    "clear-sheet weight grows monotonically from clear to snow");
             previousClear = w.clearWeight();
         }
         // Across every harshness/fair-weather combination the three weights are non-negative
