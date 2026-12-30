@@ -32,6 +32,19 @@ public final class CloudVolume {
      */
     public static final float DECK_WEIGHT_SCALE = 1.45f;
     public static final float SCUD_WEIGHT_SCALE = 1.25f;
+    /**
+     * Wind shear across a 3D slab: upper slices are shifted downwind relative to lower slices
+     * by this many blocks, shearing the cloud profile instead of stacking identical silhouettes.
+     * Zero in 2D mode (no shear on the flat plane).
+     */
+    public static final float DECK_SLICE_SHEAR_BLOCKS = 12.0f;
+    public static final float SCUD_SLICE_SHEAR_BLOCKS = 7.0f;
+    /** Rounded-volume edge thresholds (mirrored in clouds.fsh): minimal at slab center. */
+    public static final float SLICE_EDGE_CENTER_THRESHOLD = 0.04f;
+    public static final float SLICE_EDGE_OUTER_THRESHOLD_DELTA = 0.16f;
+    /** Shader brightness range for the lowest to highest 3D slice (cool underside tint too). */
+    public static final float SLICE_SHADE_BOTTOM = 0.80f;
+    public static final float SLICE_SHADE_TOP = 1.00f;
 
     /** Number of slices for a cloud layer in the given mode. */
     public static int slices(CloudRenderMode mode, boolean scud) {
@@ -82,9 +95,31 @@ public final class CloudVolume {
                 + ((float) index + 0.5f - 0.5f * (float) sliceCount) * sliceSpacing;
     }
 
+    /**
+     * Wind-shear offset in blocks applied to a slice across the slab thickness t in [0, 1]
+     * (relative to the slab center). Zero in 2D mode, positive in 3D.
+     */
+    public static float sliceShearBlocks(CloudRenderMode mode, boolean scud) {
+        if (mode != CloudRenderMode.THREE_D) {
+            return 0.0f;
+        }
+        return scud ? SCUD_SLICE_SHEAR_BLOCKS : DECK_SLICE_SHEAR_BLOCKS;
+    }
+
+    /**
+     * Alpha threshold used to round the outer slices of a 3D cloud volume: center slices keep
+     * the full soft texture alpha, the top/bottom slices shed their faintest fringes so the
+     * silhouette bulges in the middle like a real billowing cloud (2D keeps exact texture
+     * alpha and does not call this). Mirrored by clouds.fsh.
+     */
+    public static float sliceEdgeThreshold(float t) {
+        float edge = Math.abs(2.0f * t - 1.0f);
+        return SLICE_EDGE_CENTER_THRESHOLD + SLICE_EDGE_OUTER_THRESHOLD_DELTA * edge;
+    }
+
     /** Per-slice vertical brightness (bottom slightly shaded, top bright white). */
     public static float sliceShade(float t) {
-        return 0.82f + 0.18f * t;
+        return SLICE_SHADE_BOTTOM + (SLICE_SHADE_TOP - SLICE_SHADE_BOTTOM) * t;
     }
 
     private CloudVolume() {

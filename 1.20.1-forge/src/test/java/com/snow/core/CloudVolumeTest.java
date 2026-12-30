@@ -95,6 +95,37 @@ public class CloudVolumeTest {
                 assertEquals(spacing, altitude - previous, 1e-4f);
             }
         }
+        assertEquals(CloudVolume.SLICE_SHADE_BOTTOM, CloudVolume.sliceShade(0.0f), 1e-6f);
+        assertEquals(CloudVolume.SLICE_SHADE_TOP, CloudVolume.sliceShade(1.0f), 1e-6f);
         assertTrue(CloudVolume.sliceShade(1.0f) > CloudVolume.sliceShade(0.0f));
+    }
+
+    @Test
+    void cloudShearSlantsTheVolumeOnlyInThreeD() {
+        assertEquals(CloudVolume.DECK_SLICE_SHEAR_BLOCKS,
+                CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, false), 1e-6f);
+        assertEquals(CloudVolume.SCUD_SLICE_SHEAR_BLOCKS,
+                CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, true), 1e-6f);
+        assertTrue(CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, false)
+                > CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, true));
+        assertTrue(CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, true) > 0.0f);
+        assertEquals(0.0f, CloudVolume.sliceShearBlocks(CloudRenderMode.TWO_D, false));
+        assertEquals(0.0f, CloudVolume.sliceShearBlocks(CloudRenderMode.TWO_D, true));
+    }
+
+    @Test
+    void sliceEdgeThresholdRoundsOuterSlicesOfTheVolume() {
+        float center = CloudVolume.sliceEdgeThreshold(0.5f);
+        assertEquals(CloudVolume.SLICE_EDGE_CENTER_THRESHOLD, center, 1e-6f);
+        float low = CloudVolume.sliceEdgeThreshold(0.1f);
+        float high = CloudVolume.sliceEdgeThreshold(0.9f);
+        assertEquals(low, high, 1e-6f, "threshold must be symmetric across the slab center");
+        assertTrue(low > center, "outer slices require denser texels (rounded silhouette)");
+        assertEquals(CloudVolume.SLICE_EDGE_CENTER_THRESHOLD
+                        + CloudVolume.SLICE_EDGE_OUTER_THRESHOLD_DELTA,
+                CloudVolume.sliceEdgeThreshold(0.0f), 1e-6f);
+        // Outer threshold must stay well below the alpha upper ramp (0.92) used by the shader.
+        assertTrue(CloudVolume.sliceEdgeThreshold(0.0f) < 0.5f);
+        assertTrue(CloudVolume.sliceEdgeThreshold(0.25f) > CloudVolume.sliceEdgeThreshold(0.4f));
     }
 }

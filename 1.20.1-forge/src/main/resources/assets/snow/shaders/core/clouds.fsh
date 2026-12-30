@@ -15,6 +15,9 @@ uniform vec3 CloudColor;
 uniform vec3 HorizonColor;
 uniform float LayerAlpha;
 uniform float HazePass;
+uniform float SliceShearBlocks;
+uniform float WindDirX;
+uniform float WindDirZ;
 
 in vec3 rayDir;
 
@@ -23,6 +26,11 @@ out vec4 fragColor;
 const float PI = 3.14159265358979323846;
 const float HAZE_END = 0.42;
 const float MAX_RAY_DISTANCE = 6000.0;
+// Mirrors CloudVolume.SLICE_EDGE_* constants: outer 3D slices shed faint fringes so the
+// volume bulges in the middle (rounded billowing silhouette), never a hard vertical wall.
+const float EDGE_THRESHOLD_CENTER = 0.04;
+const float EDGE_THRESHOLD_OUTER_DELTA = 0.16;
+const float EDGE_ALPHA_UPPER = 0.92;
 
 void main() {
     // Per-fragment ray direction: the dome mesh only carries directions, so world-anchored
@@ -77,6 +85,13 @@ void main() {
         float distanceForUv = min(rayDistance, MAX_RAY_DISTANCE);
         float worldX = CamPos.x + dir.x * distanceForUv;
         float worldZ = CamPos.z + dir.z * distanceForUv;
+        // Wind shear in 3D: upper slices are pushed downwind, so the cloud profile leans and
+        // gains parallax instead of being an identical 2D silhouette extruded vertically.
+        if (count > 1) {
+            float shear = (t - 0.5) * SliceShearBlocks;
+            worldX += WindDirX * shear;
+            worldZ += WindDirZ * shear;
+        }
         float u = (worldX * RotCos - worldZ * RotSin) / TileBlocks + UvOffsetU;
         float v = (worldX * RotSin + worldZ * RotCos) / TileBlocks + UvOffsetV;
 
@@ -84,11 +99,20 @@ void main() {
         if (tex.a <= 0.001) {
             continue;
         }
+        // Rounded 3D volume edges: outer slices require denser texels, so thin wisps vanish
+        // toward the slab top/bottom and the cloud silhouette billows in its middle. In 2D
+        // mode (count == 1) the texture alpha is used unchanged.
+        float volumeAlpha = tex.a;
+        if (count > 1) {
+            float edgeThreshold = EDGE_THRESHOLD_CENTER
+                    + EDGE_THRESHOLD_OUTER_DELTA * abs(2.0 * t - 1.0);
+            volumeAlpha = smoothstep(edgeThreshold, EDGE_ALPHA_UPPER, tex.a);
+        }
 
         // Bell-shaped vertical opacity profile: soft slab edges, dense puffy cloud core.
         // For count == 1, t = 0.5 and WeightNorm == 1 so this is exactly the flat sheet alpha.
         float sliceWeight = sin(PI * t) * WeightNorm;
-        float alpha = clamp(tex.a * LayerAlpha * sliceWeight * profile, 0.0, 1.0);
+        float alpha = clamp(volumeAlpha * LayerAlpha * sliceWeight * profile, 0.0, 1.0);
         if (alpha <= 0.0005) {
             continue;
         }
@@ -98,13 +122,16 @@ void main() {
             // Aerial-perspective haze pass: the mask texture's coverage in horizon color.
             sliceColor = HorizonColor;
         } else {
-            // Vertical volume lighting: lower slices slightly shaded, upper slices bright
-            // white. Disabled for a single 2D slice so its color matches the old flat pass.
+            // Vertical volume lighting: lower slices slightly shaded with a cool blue-grey
+            // underside tint, upper slices bright white. Disabled for a single 2D slice so its
+            // color matches the flat pass exactly.
             float shade = 1.0;
+            vec3 sliceTint = vec3(1.0);
             if (count > 1) {
-                shade = mix(0.82, 1.0, t);
+                shade = mix(0.80, 1.0, t);
+                sliceTint = mix(vec3(0.78, 0.83, 0.91), vec3(1.0), t);
             }
-            sliceColor = tex.rgb * CloudColor * shade;
+            sliceColor = tex.rgb * CloudColor * sliceTint * shade;
         }
 
         // Front-to-back compositing of this pixel's volume slices into one blend result.

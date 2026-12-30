@@ -541,6 +541,10 @@ public final class SnowCloudRenderer {
         setFloatUniform(shader, "SliceSpacing", sliceSpacing);
         setFloatUniform(shader, "WeightNorm", weightNorm);
         setFloatUniform(shader, "HazePass", hazeFlag);
+        setFloatUniform(shader, "SliceShearBlocks",
+                CloudVolume.sliceShearBlocks(mode, deck.scud()));
+        setFloatUniform(shader, "WindDirX", WIND_COS);
+        setFloatUniform(shader, "WindDirZ", WIND_SIN);
 
         RenderSystem.setShaderTexture(0, texture);
         Matrix4f pose = poseStack.last().pose();
@@ -738,6 +742,8 @@ public final class SnowCloudRenderer {
                         + "cloudMode={} cloudGeometry={} shaderPath={} staticDomeVbo={} "
                         + "perFrameVertexBuilds={} elevationBands={} segments={} "
                         + "cachedLayerRotations=true sliceCountDeck={} sliceCountScud={} "
+                        + "sliceShearDeck={} sliceShearScud={} roundedVolumeEdges=true "
+                        + "coolUndersideTint=true "
                         + "deckThicknessBlocks={} scudThicknessBlocks={} sliceSpacingDeck={} "
                         + "sliceSpacingScud={} deckWeightNorm={} scudWeightNorm={} "
                         + "multiAltitudeDepth=true deckAltitudes=[{}, {}, {}] "
@@ -754,6 +760,8 @@ public final class SnowCloudRenderer {
                 Math.toDegrees((double) AtmosphereSky.CLOUD_HAZE_END_ELEVATION),
                 mode.name(), geometry, shaderActive, shaderActive, shaderActive ? 0 : 1,
                 elevationBands, segments, deckSlices, scudSlices,
+                CloudVolume.sliceShearBlocks(mode, false),
+                CloudVolume.sliceShearBlocks(mode, true),
                 CloudVolume.thicknessBlocks(mode, false), CloudVolume.thicknessBlocks(mode, true),
                 deckSpacing, scudSpacing, deckNorm, scudNorm,
                 DECK_LAYERS[0].altitudeAbove(CLOUD_BASE_HEIGHT),
