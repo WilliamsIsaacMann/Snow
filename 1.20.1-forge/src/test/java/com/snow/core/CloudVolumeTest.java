@@ -86,7 +86,7 @@ public class CloudVolumeTest {
         assertEquals(center + halfThickness - spacing * 0.5f, last, 1e-4f);
         for (int i = 0; i < count; i++) {
             float altitude = CloudVolume.sliceAltitude(center, i, count, spacing);
-            assertEquals(center - altitude,
+            assertEquals(altitude - center,
                     -(CloudVolume.sliceAltitude(center, count - 1 - i, count, spacing) - center),
                     1e-4f);
             assertTrue(altitude > center - halfThickness && altitude < center + halfThickness);
