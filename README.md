@@ -789,6 +789,23 @@ realistic and feel like real clouds in alaska".
   texture at every slice, so a cloud was effectively a soft 2D silhouette extruded
   vertically with only a linear brightness ramp. At Minecraft's world scale those giant
   smooth forms read as soft painted blobs rather than layered, billowing clouds.
+- **Reference basis (Alaska cloud regimes + rendering technique):** cloud types and lighting
+  are grounded in the [NOAA NESDIS cloud types guide](https://www.nesdis.noaa.gov/about/k-12-education/atmosphere/types-of-clouds)
+  and the [WMO International Cloud Atlas](https://cloudatlas.wmo.int/en/home.html) (low
+  stratocumulus/cumulus, straightfied pannus/scud shreds, middle altocumulus/altostratus with
+  lenticular lens/almond forms, thick nimbostratus), and in
+  [NASA Earth Observatory, "Clouds Hover Over the Alaska Peninsula"](https://science.nasa.gov/earth/earth-observatory/clouds-hover-over-the-alaska-peninsula-154162/)
+  (April 14, 2025; image April 7, 2025): winds crossing the Alaska Peninsula's mountainous
+  terrain produced long, sharp-edged standing-wave clouds - the inspiration for the
+  wind-stretched wave-roll field in the broken and medium layers and the wind-aligned layer
+  rotations/drift. For the layered-slab rendering approach (low-altitude stratus-style cloud
+  decks traded against cost) we referenced Guerrilla Games,
+  ["The Real-Time Volumetric Cloudscapes of Horizon Zero Dawn"](https://www.guerrilla-games.com/read/the-real-time-volumetric-cloudscapes-of-horizon-zero-dawn)
+  (2015); our implementation is a lightweight homogeneous ray-plane slice stack (static dome
+  VBO + front-to-back per-pixel slice compositing + automatic flat fallback), not a
+  noise-volumetric raymarcher. Before commit, a Python perspective simulator using the exact
+  shipped geometry (deck shear 12 blocks, scud shear 7 blocks, wind angle 0.60 rad) was used
+  to check the 3D look alongside the 2D sheet previews.
 - **Multi-scale Alaska cloud morphology (`tools/make_cloud_textures.py`):** all six cloud
   sheets and their white-RGB mask twins were regenerated (1024x1024, tileable). Each sheet
   now combines large wind-elongated coverage banks with widely Gaussian-blurred and
@@ -830,7 +847,12 @@ realistic and feel like real clouds in alaska".
   `cloudMode=... cloudGeometry=... sliceCountDeck=5 sliceCountScud=4 ...`; toggle/config/
   dome logs unchanged.
 - **CI / jar:** round 24 green on run **52728171567** (`BUILD SUCCESSFUL`, 86 JUnit tests
-  incl. `CloudVolumeTest` 8 with new shear/rounded-edge tests). Jar sha256
+  incl. `CloudVolumeTest` 8 with new shear/rounded-edge tests). Follow-up commit `c45cc77`
+  added `CloudShaderSyncTest` (2 tests, CI run **52733535782** green, 88 JUnit tests total)
+  which reads the shipped `clouds.fsh` / `clouds.vsh` / `clouds.json` resources on the test
+  classpath and asserts the GLSL rounded-edge/shade/tint literals and every uniform
+  declaration still match `CloudVolume` and the renderer interface - CI has no GL context,
+  so this is the compile-time guard against shader/Java drift. Jar sha256
   `830dc3439c8d31adcbfb3837df81a1b3d1dc1b84bc4f2ec46f332327b05374b8` (9,609,727 B) verified
   to contain all 12 regenerated cloud PNGs, the updated `clouds.{json,vsh,fsh}` and new
   `CloudVolume` methods; `javap` confirms `SliceShearBlocks`, `WindDirX`, `WindDirZ` uniform
