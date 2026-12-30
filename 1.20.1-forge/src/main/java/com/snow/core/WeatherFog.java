@@ -198,14 +198,79 @@ public final class WeatherFog {
         if (distanceBlocks >= end) {
             return 0.0f;
         }
-        float tStart = transmittance(start, h);
-        float tEnd = transmittance(end, h);
+        float beta = extinction(h);
+        float tStart = (float) Math.exp(-(double) beta * (double) start);
+        float tEnd = (float) Math.exp(-(double) beta * (double) end);
         float denominator = tStart - tEnd;
         if (denominator <= 1.0e-6f) {
             return 0.0f;
         }
-        float normalized = (transmittance(distanceBlocks, h) - tEnd) / denominator;
+        float normalized = (float) ((Math.exp(-(double) beta * (double) distanceBlocks) - (double) tEnd)
+                / (double) denominator);
         return Math.max(0.0f, Math.min(1.0f, normalized));
+    }
+
+    /**
+     * Precomputed per-frame snowflake fade curve for one fog harshness: the same curve as
+     * {@link #snowflakeVisibility(float, float)} sampled into a 256-entry distance lookup table,
+     * so renderers can fade tens of thousands of snowflake vertices per frame with one array
+     * lookup instead of three {@code Math.exp} calls per vertex. Render-thread friendly and
+     * immutable; create once per frame/pass with {@link #snowflakeFade(float)}.
+     */
+    public static final class SnowflakeFade {
+        private static final int LUT_SEGMENTS = 256;
+        private final float start;
+        private final float end;
+        private final float invEnd;
+        private final float[] lut;
+
+        private SnowflakeFade(float harshness) {
+            float h = clampHarshness(harshness);
+            this.start = snowflakeFadeStartBlocks(h);
+            this.end = snowflakeFadeEndBlocks(h);
+            this.invEnd = end > 1.0e-4f ? 1.0f / end : 0.0f;
+            float beta = extinction(h);
+            float tStart = (float) Math.exp(-(double) beta * (double) start);
+            float tEnd = (float) Math.exp(-(double) beta * (double) end);
+            float denominator = tStart - tEnd;
+            float[] table = new float[LUT_SEGMENTS + 1];
+            for (int i = 0; i <= LUT_SEGMENTS; i++) {
+                float distance = end * (float) i / (float) LUT_SEGMENTS;
+                if (distance <= start || denominator <= 1.0e-6f) {
+                    table[i] = 1.0f;
+                } else if (distance >= end) {
+                    table[i] = 0.0f;
+                } else {
+                    float normalized = (float) ((Math.exp(-(double) beta * (double) distance)
+                            - (double) tEnd) / (double) denominator);
+                    table[i] = Math.max(0.0f, Math.min(1.0f, normalized));
+                }
+            }
+            this.lut = table;
+        }
+
+        /** Visibility multiplier 1 (opaque) .. 0 (swallowed by fog) at a camera distance. */
+        public float visibility(float distanceBlocks) {
+            if (!Float.isFinite(distanceBlocks) || distanceBlocks >= end || invEnd <= 0.0f) {
+                return 0.0f;
+            }
+            if (distanceBlocks <= start) {
+                return 1.0f;
+            }
+            float position = distanceBlocks * invEnd * (float) LUT_SEGMENTS;
+            int index = (int) position;
+            if (index >= LUT_SEGMENTS) {
+                return 0.0f;
+            }
+            float fraction = position - (float) index;
+            float low = lut[index];
+            return low + (lut[index + 1] - low) * fraction;
+        }
+    }
+
+    /** Builds the precomputed snowflake fade curve for a weather harshness (0..1). */
+    public static SnowflakeFade snowflakeFade(float harshness) {
+        return new SnowflakeFade(harshness);
     }
 
     private static float clampHarshness(float harshness) {

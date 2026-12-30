@@ -123,9 +123,9 @@ public abstract class LevelRendererWeatherMixin {
     private double snow$vertexY;
     @Unique
     private double snow$vertexZ;
-    /** Active fog harshness while a controlled Snow weather pass is running. */
+    /** Precomputed per-pass snowflake fade curve (one lookup per vertex, no Math.exp). */
     @Unique
-    private float snow$snowflakeFogHarshness;
+    private WeatherFog.SnowflakeFade snow$snowflakeFade;
     @Unique
     private boolean snow$snowflakeFogFade;
     @Unique
@@ -231,12 +231,13 @@ public abstract class LevelRendererWeatherMixin {
         this.snow$activeTexture = texture;
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, Math.min(1.0f, alpha));
         this.snow$passDepth++;
-        this.snow$snowflakeFogHarshness = fogHarshness;
+        this.snow$snowflakeFade = WeatherFog.snowflakeFade(fogHarshness);
         this.snow$snowflakeFogFade = true;
         try {
             this.renderSnowAndRain(lightTexture, partialTicks, camX, camY, camZ);
         } finally {
             this.snow$snowflakeFogFade = false;
+            this.snow$snowflakeFade = null;
             this.snow$passDepth--;
         }
 
@@ -290,8 +291,8 @@ public abstract class LevelRendererWeatherMixin {
             double y = this.snow$vertexY;
             double z = this.snow$vertexZ;
             float distance = (float) Math.sqrt(x * x + y * y + z * z);
-            fadedAlpha = alpha * WeatherFog.snowflakeVisibility(distance,
-                    this.snow$snowflakeFogHarshness);
+            WeatherFog.SnowflakeFade fade = this.snow$snowflakeFade;
+            fadedAlpha = fade == null ? alpha : alpha * fade.visibility(distance);
         }
         return consumer.color(red, green, blue, fadedAlpha);
     }

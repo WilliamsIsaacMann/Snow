@@ -180,6 +180,29 @@ class WeatherFogTest {
     }
 
     @Test
+    void precomputedSnowflakeFadeLutMatchesAnalyticCurve() {
+        float[] tiers = {0.0f, MEDIUM, HEAVY, 1.0f};
+        for (float harshness : tiers) {
+            WeatherFog.SnowflakeFade fade = WeatherFog.snowflakeFade(harshness);
+            float end = WeatherFog.snowflakeFadeEndBlocks(harshness);
+            float step = Math.max(0.05f, end / 600.0f);
+            for (float d = 0.0f; d <= end + 5.0f; d += step) {
+                float analytic = WeatherFog.snowflakeVisibility(d, harshness);
+                float table = fade.visibility(d);
+                assertEquals(analytic, table, 0.005f,
+                        "LUT lookup must match the analytic snowflake fade curve at d=" + d);
+                assertTrue(table >= 0.0f && table <= 1.0f);
+            }
+            assertEquals(1.0f, fade.visibility(0.0f), 0.0001f);
+            assertEquals(0.0f, fade.visibility(end), 0.0001f);
+            assertEquals(0.0f, fade.visibility(Float.NaN), 0.0001f);
+            assertEquals(0.0f, fade.visibility(end * 2.0f), 0.0001f);
+        }
+        assertEquals(WeatherFog.snowflakeFadeEndBlocks(1.0f),
+                WeatherFog.snowflakeFadeEndBlocks(5.0f), 0.001f);
+    }
+
+    @Test
     void invalidValuesAreClampedToSafeRange() {
         assertEquals(WeatherFog.range(0.0f).farBlocks(),
                 WeatherFog.range(-5.0f).farBlocks(), 0.001f);

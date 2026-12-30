@@ -617,6 +617,58 @@ but like when clouds are there they dont disappear until they fly past."
   (`FAIR_WEATHER_SPARSE` / `SNOW_DECK` / `CLEAR_TO_SNOW_BLEND`) and `cloudsAlwaysPresent=true`
   to the `realistic cloud deck active` line; `AtmosphereSkyTest` covers the cloud weights.
 
+### Round 21: sky line from the slanted snow ceiling + static star sphere + render optimization (2026-12-30)
+
+User request: "i still see a line in the sky, i think its from the side ways snow, something
+about it is wrong, and then also its a bit laggy, with the stars, so make sure that star pic
+is more like a saved big image rather than rendered in real time, and optimize the snow render
+and cloud renders too."
+
+- **Sky line root cause (slanted canopy density step):** a raycast simulation of the slanted
+  canopy showed the old asymmetric layer band (`-8..+14`, 23 sheets) draws a visible flake
+  density step along the plane-parallel sky curve: rays just above the curve cross only the
+  above-eye sheets (14), rays just below only the below-eye sheets (8) - a ~1.75x density
+  jump reads as a diagonal/curved line across the snow sky in every weather tier. The band is
+  now **symmetric** (`-12..+12`, 25 world block layers, thin `0.15` block eye clearance):
+  above/below counts differ by at most one layer (~8%), and the simulation shows a continuous
+  volume with no line in plain, medium, heavy and blizzard snow. The slant itself is
+  unchanged (24 degrees along the fixed world diagonal, parallel across every block column,
+  world-anchored, per-layer downhill drift headings).
+- **Stars are a saved image on a static GPU sphere:** `SnowSkyRenderer` no longer rebuilds a
+  4608-vertex star mesh with trigonometry every frame. The NASA Deep Star Maps 2020 2048x1024
+  `starmap.png` asset is mapped once onto a static `VertexBuffer` (`VertexBuffer.Usage.STATIC`,
+  48x24 equatorial sphere, `POSITION_TEX`). Each frame only computes the sidereal rotation
+  matrix, the equatorial world-up vector and two uniforms, then issues one
+  `VertexBuffer.drawWithShader` call. The new registered core shader `snow:starfield`
+  (`SnowShaders` + `assets/snow/shaders/core/starfield.{json,vsh,fsh}`) evaluates the horizon
+  extinction on the GPU (`smoothstep(0.02, 0.30, dot(normalize(Position), UpDir))`, identical
+  to `AtmosphereSky.starHorizonExtinction`) and scales by `StarVisibility`, preserving the
+  smooth horizon fade with zero per-vertex CPU math.
+- **Snow canopies:** the radial ring table (7 rings x 25 columns) is built once per pass, each
+  layer computes its 175 unique vertex positions/UVs/alphas once and quads reference them
+  (no trig/slant/UV math per corner), 24 segments instead of 32, and the fog fade for every
+  vertex is a 256-entry precomputed `WeatherFog.SnowflakeFade` lookup instead of three
+  `Math.exp` calls. 14,400 emitted vertices per pass with no `Math.exp`/`Math.sqrt` per corner;
+  `LevelRendererWeatherMixin` uses the same fade table for the vanilla snow columns.
+- **Cloud decks:** 11 precomputed elevation rows (10 bands instead of 13), 28 segments instead
+  of 40, `CloudLayer` rotations computed once at class init, and normal/haze profiles plus a
+  unique per-layer vertex table (11 x 29 = 319 vertices) computed once and reused by every
+  quad (no per-corner sin/cos/division). UV projection, crossfade weights and horizon haze
+  are unchanged.
+- **Sky dome:** 12 rings x 24 segments (down from 18 x 36) and the gradient color is evaluated
+  once per ring per frame (12 `skyColor` calls instead of per corner), 1152 vertices.
+- **3D fog volume:** `SnowFogVolumeRenderer` now uploads one white unit-sphere VBO (10 rings x
+  20 segments, 800 quad vertices) once and draws each of the 32 translucent shells with a
+  scale matrix and shader-color `(fog RGB, shell alpha)` - zero per-frame sphere vertex
+  generation or upload (previously ~49k vertices / 1.2 MB every frame). Shell radii and
+  extinction alphas are unchanged.
+- **Tests:** `WeatherFogTest.precomputedSnowflakeFadeLutMatchesAnalyticCurve` checks the LUT
+  against the analytic curve for all four tiers (tolerance 0.005). Logs add
+  `symmetricLayers=true precomputedFadeLut=true uniqueVertexPass=true` (canopy),
+  `starRenderMode=STATIC_GPU_BUFFER+GPU_EXTINCTION_SHADER perFrameStarMeshBuilds=0` and
+  `skyDome=12x24` (sky), `elevationBands=10 segments=28 cachedLayerRotations=true` (clouds),
+  and `staticVbo=true drawCalls=32 perFrameSphereMeshBuilds=0` (volume fog).
+
 ## Logging (mandatory convention)
 
 Logging is how this project is debugged - the agent cannot run the game, so the log is the

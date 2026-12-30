@@ -140,16 +140,31 @@ public final class SnowCloudRenderer {
      * the horizon where the haze fade alpha ramp runs.
      */
     private static final float[] ELEVATIONS = {
-            -0.02f, 0.0f, 0.05f, 0.10f, 0.16f, 0.23f, 0.31f, 0.36f,
-            AtmosphereSky.CLOUD_HAZE_END_ELEVATION, 0.56f, 0.72f, 0.92f, 1.18f,
+            -0.02f, 0.0f, 0.05f, 0.11f, 0.19f, 0.29f,
+            AtmosphereSky.CLOUD_HAZE_END_ELEVATION, 0.60f, 0.86f, 1.20f,
             (float) (Math.PI / 2.0d)};
     /** Cap on ray-to-cloud-plane distance for UV projection near the horizon. */
     private static final float MAX_UV_RAY_DISTANCE = 6000.0f;
 
-    private static final int SEGMENTS = 40;
+    private static final int SEGMENTS = 28;
     private static final int SEGMENT_COLS = SEGMENTS + 1;
     private static final float[] COS = new float[SEGMENT_COLS];
     private static final float[] SIN = new float[SEGMENT_COLS];
+    /** Precomputed elevation tables (same for every layer, both passes and every frame). */
+    private static final int ELEVATION_COUNT = ELEVATIONS.length;
+    private static final float[] ELEV_COS = new float[ELEVATION_COUNT];
+    private static final float[] ELEV_SIN = new float[ELEVATION_COUNT];
+    private static final float[] PROFILE_NORMAL = new float[ELEVATION_COUNT];
+    private static final float[] PROFILE_HAZE = new float[ELEVATION_COUNT];
+    private static final int CLOUD_VERTEX_COUNT = ELEVATION_COUNT * SEGMENT_COLS;
+    // Unique per-layer vertex table: every elevation/segment vertex is computed once per
+    // layer draw and then referenced by all quads that share it (no per-corner trig/division).
+    private static final float[] CLOUD_X = new float[CLOUD_VERTEX_COUNT];
+    private static final float[] CLOUD_Y = new float[CLOUD_VERTEX_COUNT];
+    private static final float[] CLOUD_Z = new float[CLOUD_VERTEX_COUNT];
+    private static final float[] CLOUD_U = new float[CLOUD_VERTEX_COUNT];
+    private static final float[] CLOUD_V = new float[CLOUD_VERTEX_COUNT];
+    private static final float[] ROW_ALPHA = new float[ELEVATION_COUNT];
 
     private static final float TIER_MEDIUM = 1.0f / 3.0f;
     private static final float TIER_HEAVY = 2.0f / 3.0f;
@@ -159,8 +174,52 @@ public final class SnowCloudRenderer {
      * planar world projection around the shared wind heading (radians), the layer alpha scale,
      * a drift-speed multiplier, and fixed UV offsets that decorrelate the overlapping copies.
      */
-    private record CloudLayer(float tileBlocks, float rotationRadians, float alphaScale,
-                              float driftScale, float offsetU, float offsetV) {
+    private static final class CloudLayer {
+        final float tileBlocks;
+        final float rotationRadians;
+        final float alphaScale;
+        final float driftScale;
+        final float offsetU;
+        final float offsetV;
+        /** Trigonometric rotation constants computed once at class initialization. */
+        final double cosRotation;
+        final double sinRotation;
+
+        CloudLayer(float tileBlocks, float rotationRadians, float alphaScale, float driftScale,
+                   float offsetU, float offsetV) {
+            this.tileBlocks = tileBlocks;
+            this.rotationRadians = rotationRadians;
+            this.alphaScale = alphaScale;
+            this.driftScale = driftScale;
+            this.offsetU = offsetU;
+            this.offsetV = offsetV;
+            this.cosRotation = Math.cos((double) rotationRadians);
+            this.sinRotation = Math.sin((double) rotationRadians);
+        }
+
+        float tileBlocks() {
+            return tileBlocks;
+        }
+
+        float rotationRadians() {
+            return rotationRadians;
+        }
+
+        float alphaScale() {
+            return alphaScale;
+        }
+
+        float driftScale() {
+            return driftScale;
+        }
+
+        float offsetU() {
+            return offsetU;
+        }
+
+        float offsetV() {
+            return offsetV;
+        }
     }
 
     /**
@@ -200,6 +259,14 @@ public final class SnowCloudRenderer {
             double angle = Math.PI * 2.0d * (double) i / (double) SEGMENTS;
             COS[i] = (float) Math.cos(angle);
             SIN[i] = (float) Math.sin(angle);
+        }
+        for (int i = 0; i < ELEVATION_COUNT; i++) {
+            float elevation = ELEVATIONS[i];
+            ELEV_COS[i] = (float) Math.cos((double) elevation);
+            ELEV_SIN[i] = (float) Math.sin((double) elevation);
+            float haze = AtmosphereSky.cloudHorizonFade(elevation);
+            PROFILE_HAZE[i] = haze;
+            PROFILE_NORMAL[i] = 1.0f - haze;
         }
     }
 
@@ -393,75 +460,82 @@ public final class SnowCloudRenderer {
         if (alphaScale <= 0.02f) {
             return;
         }
+        float[] profile = hazePass ? PROFILE_HAZE : PROFILE_NORMAL;
         float layerRadius = domeRadius * radiusFraction;
         float relativeY = Math.max(24.0f, altitude - (float) camY);
         double driftBlocks = travelBlocks * (double) layer.driftScale();
         double driftX = driftBlocks * (double) WIND_COS;
         double driftZ = driftBlocks * (double) WIND_SIN;
-        double cosRotation = Math.cos((double) layer.rotationRadians());
-        double sinRotation = Math.sin((double) layer.rotationRadians());
+        double cosRotation = layer.cosRotation;
+        double sinRotation = layer.sinRotation;
         double tileBlocks = (double) layer.tileBlocks();
         float offsetU = layer.offsetU();
         float offsetV = layer.offsetV();
+        float red = color.r();
+        float green = color.g();
+        float blue = color.b();
+
+        // Fill the per-layer unique vertex table and per-elevation row alphas once: every quad
+        // corner below reuses these values, so there is no per-corner sin/cos/atan/division.
+        for (int elevationIndex = 0; elevationIndex < ELEVATION_COUNT; elevationIndex++) {
+            float rawAlpha = alphaScale * profile[elevationIndex];
+            ROW_ALPHA[elevationIndex] = clamp01(rawAlpha);
+            double cosElevation = ELEV_COS[elevationIndex];
+            double sinElevation = ELEV_SIN[elevationIndex];
+            float uvDistance = Math.min(relativeY / Math.max(ELEV_SIN[elevationIndex], 0.02f),
+                    MAX_UV_RAY_DISTANCE);
+            int row = elevationIndex * SEGMENT_COLS;
+            for (int segment = 0; segment < SEGMENT_COLS; segment++) {
+                double dirX = cosElevation * (double) COS[segment];
+                double dirZ = cosElevation * (double) SIN[segment];
+                int index = row + segment;
+                CLOUD_X[index] = (float) (dirX * (double) layerRadius);
+                CLOUD_Y[index] = (float) (sinElevation * (double) layerRadius);
+                CLOUD_Z[index] = (float) (dirZ * (double) layerRadius);
+                // Ray-to-cloud-plane intersection distance for world-anchored planar UVs,
+                // capped near the horizon where the haze already dissolves the layer.
+                double worldX = camX + dirX * (double) uvDistance + driftX;
+                double worldZ = camZ + dirZ * (double) uvDistance + driftZ;
+                CLOUD_U[index] = (float) ((worldX * cosRotation - worldZ * sinRotation)
+                        / tileBlocks) + offsetU;
+                CLOUD_V[index] = (float) ((worldX * sinRotation + worldZ * cosRotation)
+                        / tileBlocks) + offsetV;
+            }
+        }
 
         RenderSystem.setShaderTexture(0, texture);
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
         buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
 
-        for (int ring = 0; ring + 1 < ELEVATIONS.length; ring++) {
-            float elev0 = ELEVATIONS[ring];
-            float elev1 = ELEVATIONS[ring + 1];
-            float profile0 = hazePass ? AtmosphereSky.cloudHorizonFade(elev0)
-                    : 1.0f - AtmosphereSky.cloudHorizonFade(elev0);
-            float profile1 = hazePass ? AtmosphereSky.cloudHorizonFade(elev1)
-                    : 1.0f - AtmosphereSky.cloudHorizonFade(elev1);
-            float alpha0 = alphaScale * profile0;
-            float alpha1 = alphaScale * profile1;
-            if (alpha0 <= 0.095f && alpha1 <= 0.095f) {
+        for (int ring = 0; ring + 1 < ELEVATION_COUNT; ring++) {
+            float rawAlpha0 = alphaScale * profile[ring];
+            float rawAlpha1 = alphaScale * profile[ring + 1];
+            if (rawAlpha0 <= 0.095f && rawAlpha1 <= 0.095f) {
                 continue; // shader discards alpha < 0.1; nothing of this band can be visible
             }
+            float alpha0 = ROW_ALPHA[ring];
+            float alpha1 = ROW_ALPHA[ring + 1];
+            int row0 = ring * SEGMENT_COLS;
+            int row1 = (ring + 1) * SEGMENT_COLS;
             for (int segment = 0; segment < SEGMENTS; segment++) {
-                emitCloudVertex(buffer, elev0, segment, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
-                        color, alpha0);
-                emitCloudVertex(buffer, elev0, segment + 1, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
-                        color, alpha0);
-                emitCloudVertex(buffer, elev1, segment + 1, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
-                        color, alpha1);
-                emitCloudVertex(buffer, elev1, segment, layerRadius, relativeY, camX, camZ,
-                        driftX, driftZ, cosRotation, sinRotation, tileBlocks, offsetU, offsetV,
-                        color, alpha1);
+                int inner0 = row0 + segment;
+                int inner1 = inner0 + 1;
+                int outer1 = row1 + segment + 1;
+                int outer0 = row1 + segment;
+                emitCloudVertex(buffer, inner0, red, green, blue, alpha0);
+                emitCloudVertex(buffer, inner1, red, green, blue, alpha0);
+                emitCloudVertex(buffer, outer1, red, green, blue, alpha1);
+                emitCloudVertex(buffer, outer0, red, green, blue, alpha1);
             }
         }
         BufferUploader.drawWithShader(buffer.end());
     }
 
-    private static void emitCloudVertex(BufferBuilder buffer, float elevation, int segment,
-                                        float layerRadius, float relativeY,
-                                        double camX, double camZ, double driftX, double driftZ,
-                                        double cosRotation, double sinRotation, double tileBlocks,
-                                        float offsetU, float offsetV,
-                                        AtmosphereSky.RGB color, float alpha) {
-        double cosElevation = Math.cos((double) elevation);
-        double sinElevation = Math.sin((double) elevation);
-        double dirX = cosElevation * (double) COS[segment];
-        double dirZ = cosElevation * (double) SIN[segment];
-        float x = (float) (dirX * (double) layerRadius);
-        float y = (float) (sinElevation * (double) layerRadius);
-        float z = (float) (dirZ * (double) layerRadius);
-        // Ray-to-cloud-plane intersection distance for world-anchored planar UVs, capped near
-        // the horizon where the haze already dissolves the layer into the fog color.
-        float uvDistance = Math.min(relativeY / Math.max((float) sinElevation, 0.02f),
-                MAX_UV_RAY_DISTANCE);
-        double worldX = camX + dirX * (double) uvDistance + driftX;
-        double worldZ = camZ + dirZ * (double) uvDistance + driftZ;
-        float u = (float) ((worldX * cosRotation - worldZ * sinRotation) / tileBlocks) + offsetU;
-        float v = (float) ((worldX * sinRotation + worldZ * cosRotation) / tileBlocks) + offsetV;
-        buffer.vertex(x, y, z)
-                .uv(u, v)
-                .color(color.r(), color.g(), color.b(), clamp01(alpha))
+    private static void emitCloudVertex(BufferBuilder buffer, int index, float red, float green,
+                                        float blue, float alpha) {
+        buffer.vertex(CLOUD_X[index], CLOUD_Y[index], CLOUD_Z[index])
+                .uv(CLOUD_U[index], CLOUD_V[index])
+                .color(red, green, blue, alpha)
                 .endVertex();
     }
 
@@ -496,6 +570,8 @@ public final class SnowCloudRenderer {
                         + "compositeLayers={} tiles=[{}, {}, {}] windAligned=true "
                         + "rotationsDeg=[{}, {}, {}] hazeFadeDegrees={} horizonHazeCoverage=true "
                         + "cloudsAlwaysPresent=true driftPhaseContinuous=true "
+                        + "elevationBands={} segments={} cachedLayerRotations=true "
+                        + "precomputedVertexTable=true "
                         + "driftBlocksPerTick={} scudDriftBlocksPerTick={} "
                         + "cloudTint=({}, {}, {}) horizon=({}, {}, {}) replacesVanillaClouds=true",
                 regime, kind, harshness, snowfall, fairWeather, sheet,
@@ -507,6 +583,7 @@ public final class SnowCloudRenderer {
                 Math.toDegrees(DECK_LAYERS[1].rotationRadians()),
                 Math.toDegrees(DECK_LAYERS[2].rotationRadians()),
                 Math.toDegrees((double) AtmosphereSky.CLOUD_HAZE_END_ELEVATION),
+                ELEVATION_COUNT - 1, SEGMENTS,
                 BASE_DRIFT_BLOCKS_PER_TICK + STORM_DRIFT_BLOCKS_PER_TICK * h,
                 SCUD_DRIFT_BLOCKS_PER_TICK + SCUD_STORM_DRIFT_BLOCKS_PER_TICK * h,
                 colors.cloudTint().r(), colors.cloudTint().g(), colors.cloudTint().b(),

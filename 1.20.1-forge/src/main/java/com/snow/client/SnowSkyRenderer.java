@@ -1,12 +1,14 @@
 package com.snow.client;
 
 import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import com.snow.Constants;
@@ -38,18 +40,26 @@ import org.slf4j.Logger;
  * the current vanilla fog color and the zenith vanilla's sky color, so their fog and sky still
  * match.</p>
  *
- * <p><b>Milky Way / stars:</b> the real NASA Deep Star Maps 2020 equirectangular map
- * ({@code snow:textures/environment/starmap.png}, public domain) is mapped onto the celestial
- * sphere in equatorial (RA/Dec) coordinates and rotated each frame by the local sidereal angle
- * from {@link CelestialSky} (observer at 45 degrees north, true sidereal rotation of
- * 360.9856 degrees per Minecraft solar day, true RA/Dec orientation of the NASA map). The star
- * sphere is effectively at infinity: it never shows parallax as the player walks, only camera
- * rotation (looking around) and the slow sidereal rotation with world time move it, exactly
- * like the real sky. It is drawn additively at night, attenuated by daylight, by the snowing
- * cloud deck (gaps in thin plain-snow stratus still reveal the Milky Way; heavy snow and
- * blizzard hide it) and by atmospheric extinction toward the horizon
- * ({@link AtmosphereSky#starHorizonExtinction(float)}), so stars never pile up into a bright
- * band where the cloud deck fades out near the horizon.</p>
+ * <p><b>Milky Way / stars:</b> the real NASA Deep Star Maps 2020 equirectangular image
+ * ({@code snow:textures/environment/starmap.png}, 2048x1024, public domain) is a <b>saved
+ * texture asset</b> mapped onto a <b>static celestial sphere uploaded to the GPU once</b>
+ * (48x24 UV sphere, equatorial unit directions x100, {@code POSITION_TEX}). It is no longer
+ * rebuilt per frame: each frame only computes the celestial pole/up direction and one
+ * equatorial-to-world rotation matrix and issues a single
+ * {@code VertexBuffer.drawWithShader} call. The tiny registered core shader
+ * {@code snow:starfield} ({@link SnowShaders}) applies the horizon extinction on the GPU
+ * ({@code smoothstep(0.02, 0.30, dot(normalize(Position), UpDir))}, matching
+ * {@link AtmosphereSky#starHorizonExtinction(float)}) and scales the whole field by the
+ * {@code StarVisibility} uniform, so the CPU does zero trigonometry per star vertex. The
+ * sphere is rotated by the local sidereal angle from {@link CelestialSky} (observer at 45
+ * degrees north, true sidereal rotation of 360.9856 degrees per Minecraft solar day, true
+ * RA/Dec orientation of the NASA map). The star sphere is effectively at infinity: it never
+ * shows parallax as the player walks, only camera rotation (looking around) and the slow
+ * sidereal rotation with world time move it, exactly like the real sky. It is drawn
+ * additively at night, attenuated by daylight, by the snowing cloud deck (gaps in thin
+ * plain-snow stratus still reveal the Milky Way; heavy snow and blizzard hide it) and by the
+ * GPU atmospheric extinction toward the horizon, so stars never pile up into a bright band
+ * where the cloud deck fades out near the horizon.</p>
  *
  * <p><b>Sun and moon:</b> camera-facing billboards drawn with the vanilla sun and moon textures
  * at the real celestial directions from {@link CelestialSky} (sun on the celestial equator:
@@ -75,21 +85,27 @@ public final class SnowSkyRenderer {
     private static final ResourceLocation MOON_TEXTURE =
             new ResourceLocation("minecraft", "textures/environment/moon_phases.png");
 
-    private static final int SKY_RINGS = 18;
-    private static final int SKY_SEGMENTS = 36;
+    // Reduced sky dome (12 rings x 24 segments): the gradient only depends on elevation, so
+    // one color per ring is computed per frame and reused by all 24 segments (1152 emitted
+    // vertices instead of 2592, and 12 skyColor evaluations instead of one per corner).
+    private static final int SKY_RINGS = 12;
+    private static final int SKY_SEGMENTS = 24;
     private static final int SKY_COLS = SKY_SEGMENTS + 1;
     private static final float[] SKY_X;
     private static final float[] SKY_Y;
     private static final float[] SKY_Z;
+    private static final float[] SKY_RING_R;
+    private static final float[] SKY_RING_G;
+    private static final float[] SKY_RING_B;
 
     private static final int STAR_RA_SEGMENTS = 48;
     private static final int STAR_DEC_SEGMENTS = 24;
     private static final int STAR_COLS = STAR_RA_SEGMENTS + 1;
-    private static final float[] STAR_U;
-    private static final float[] STAR_V;
-    private static final float[] STAR_EQ_X;
-    private static final float[] STAR_EQ_Y;
-    private static final float[] STAR_EQ_Z;
+
+    /** Static GPU sphere holding every star vertex (built once, never rebuilt per frame). */
+    private static VertexBuffer starBuffer;
+    private static boolean starBufferFailed;
+    private static boolean shaderMissingLogged;
 
     private static boolean activationLogged;
     private static boolean lastLoggedManaged;
@@ -101,6 +117,9 @@ public final class SnowSkyRenderer {
         SKY_X = new float[skySize];
         SKY_Y = new float[skySize];
         SKY_Z = new float[skySize];
+        SKY_RING_R = new float[SKY_RINGS + 1];
+        SKY_RING_G = new float[SKY_RINGS + 1];
+        SKY_RING_B = new float[SKY_RINGS + 1];
         for (int ring = 0; ring <= SKY_RINGS; ring++) {
             double elevation = -Math.PI / 2.0d + Math.PI * (double) ring / (double) SKY_RINGS;
             float y = (float) Math.sin(elevation);
@@ -111,26 +130,6 @@ public final class SnowSkyRenderer {
                 SKY_X[index] = horizontal * (float) Math.cos(azimuth);
                 SKY_Y[index] = y;
                 SKY_Z[index] = horizontal * (float) Math.sin(azimuth);
-            }
-        }
-
-        int starSize = (STAR_DEC_SEGMENTS + 1) * STAR_COLS;
-        STAR_U = new float[starSize];
-        STAR_V = new float[starSize];
-        STAR_EQ_X = new float[starSize];
-        STAR_EQ_Y = new float[starSize];
-        STAR_EQ_Z = new float[starSize];
-        for (int row = 0; row <= STAR_DEC_SEGMENTS; row++) {
-            double v = (double) row / (double) STAR_DEC_SEGMENTS;
-            for (int column = 0; column <= STAR_RA_SEGMENTS; column++) {
-                double u = (double) column / (double) STAR_RA_SEGMENTS;
-                double[] equatorial = CelestialSky.starEquatorialFromUv(u, v);
-                int index = row * STAR_COLS + column;
-                STAR_U[index] = (float) u;
-                STAR_V[index] = (float) v;
-                STAR_EQ_X[index] = (float) equatorial[0];
-                STAR_EQ_Y[index] = (float) equatorial[1];
-                STAR_EQ_Z[index] = (float) equatorial[2];
             }
         }
     }
@@ -196,7 +195,7 @@ public final class SnowSkyRenderer {
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
 
             drawSkyDome(colors);
-            drawStars(dayTime, partialTick, colors.starVisibility());
+            drawStars(poseStack, projectionMatrix, dayTime, partialTick, colors.starVisibility());
             drawSunAndMoon(level, colors);
         } finally {
             modelViewStack.popPose();
@@ -216,93 +215,169 @@ public final class SnowSkyRenderer {
 
     /** Large camera-centered sphere with the horizon->zenith atmospheric gradient. */
     private static void drawSkyDome(AtmosphereSky.SkyColors colors) {
+        // Sky color depends only on elevation, so evaluate it once per ring, not per vertex.
+        for (int ring = 0; ring <= SKY_RINGS; ring++) {
+            AtmosphereSky.RGB color = AtmosphereSky.skyColor(colors, SKY_Y[ring * SKY_COLS]);
+            SKY_RING_R[ring] = color.r();
+            SKY_RING_G[ring] = color.g();
+            SKY_RING_B[ring] = color.b();
+        }
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
         buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
         for (int ring = 0; ring < SKY_RINGS; ring++) {
             int row0 = ring * SKY_COLS;
             int row1 = (ring + 1) * SKY_COLS;
+            float r0 = SKY_RING_R[ring];
+            float g0 = SKY_RING_G[ring];
+            float b0 = SKY_RING_B[ring];
+            float r1 = SKY_RING_R[ring + 1];
+            float g1 = SKY_RING_G[ring + 1];
+            float b1 = SKY_RING_B[ring + 1];
             for (int segment = 0; segment < SKY_SEGMENTS; segment++) {
-                emitSkyVertex(buffer, colors, row0 + segment);
-                emitSkyVertex(buffer, colors, row0 + segment + 1);
-                emitSkyVertex(buffer, colors, row1 + segment + 1);
-                emitSkyVertex(buffer, colors, row1 + segment);
+                emitSkyVertex(buffer, row0 + segment, r0, g0, b0);
+                emitSkyVertex(buffer, row0 + segment + 1, r0, g0, b0);
+                emitSkyVertex(buffer, row1 + segment + 1, r1, g1, b1);
+                emitSkyVertex(buffer, row1 + segment, r1, g1, b1);
             }
         }
         BufferUploader.drawWithShader(buffer.end());
     }
 
-    private static void emitSkyVertex(BufferBuilder buffer, AtmosphereSky.SkyColors colors,
-                                      int index) {
-        AtmosphereSky.RGB color = AtmosphereSky.skyColor(colors, SKY_Y[index]);
+    private static void emitSkyVertex(BufferBuilder buffer, int index, float red, float green,
+                                      float blue) {
         buffer.vertex(SKY_X[index] * SKY_RADIUS, SKY_Y[index] * SKY_RADIUS,
                         SKY_Z[index] * SKY_RADIUS)
-                .color(color.r(), color.g(), color.b(), 1.0f)
+                .color(red, green, blue, 1.0f)
+                .endVertex();
+    }
+
+    /**
+     * Builds the static equatorial star sphere once on the render thread. Every vertex
+     * position and UV is computed here once; subsequent frames only bind and draw this GPU
+     * buffer with the sidereal rotation matrix and the two shader uniforms.
+     */
+    private static boolean ensureStarBuffer() {
+        if (starBuffer != null && !starBuffer.isInvalid()) {
+            return true;
+        }
+        if (starBufferFailed) {
+            return false;
+        }
+        try {
+            BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+            buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+            for (int row = 0; row < STAR_DEC_SEGMENTS; row++) {
+                int row0 = row * STAR_COLS;
+                int row1 = (row + 1) * STAR_COLS;
+                for (int column = 0; column < STAR_RA_SEGMENTS; column++) {
+                    emitStarObjectVertex(buffer, row0 + column);
+                    emitStarObjectVertex(buffer, row0 + column + 1);
+                    emitStarObjectVertex(buffer, row1 + column + 1);
+                    emitStarObjectVertex(buffer, row1 + column);
+                }
+            }
+            VertexBuffer newBuffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            try {
+                newBuffer.bind();
+                newBuffer.upload(buffer.end());
+            } finally {
+                VertexBuffer.unbind();
+            }
+            starBuffer = newBuffer;
+            LOGGER.info("[snow] static star sphere uploaded once: vertices={} ({}x{} equatorial "
+                            + "grid, {}x{} saved texture) mode=STATIC_GPU_BUFFER perFrameStarMeshBuilds=0",
+                    STAR_RA_SEGMENTS * STAR_DEC_SEGMENTS * 4, STAR_RA_SEGMENTS,
+                    STAR_DEC_SEGMENTS, 2048, 1024);
+            return true;
+        } catch (Throwable failure) {
+            starBufferFailed = true;
+            LOGGER.error("[snow] static star sphere upload failed - stars disabled", failure);
+            return false;
+        }
+    }
+
+    private static void emitStarObjectVertex(BufferBuilder buffer, int index) {
+        int row = index / STAR_COLS;
+        int column = index % STAR_COLS;
+        float u = (float) column / (float) STAR_RA_SEGMENTS;
+        float v = (float) row / (float) STAR_DEC_SEGMENTS;
+        double[] equatorial = CelestialSky.starEquatorialFromUv((double) u, (double) v);
+        buffer.vertex((float) (equatorial[0] * SKY_RADIUS),
+                        (float) (equatorial[1] * SKY_RADIUS),
+                        (float) (equatorial[2] * SKY_RADIUS))
+                .uv(u, v)
                 .endVertex();
     }
 
     /**
      * Real Milky Way / star field mapped in equatorial coordinates and rotated by the local
      * sidereal angle so it rises, sets and turns around the celestial pole as the world time
-     * advances; additive blending keeps the dark star-map background invisible.
+     * advances. One static GPU buffer + one draw call; the registered snow:starfield shader
+     * applies horizon extinction and visibility on the GPU.
      */
-    private static void drawStars(long dayTime, float partialTick, float starVisibility) {
+    private static void drawStars(PoseStack poseStack, Matrix4f projectionMatrix, long dayTime,
+                                  float partialTick, float starVisibility) {
         if (starVisibility < 0.1f) {
             return; // too faint to draw, and the shader would discard it anyway
         }
-        RenderSystem.enableBlend();
-        RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA,
-                GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE,
-                GlStateManager.DestFactor.ZERO);
-        RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
-        RenderSystem.setShaderTexture(0, STAR_MAP_TEXTURE);
-        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-
+        ShaderInstance shader = SnowShaders.starfield();
+        if (shader == null) {
+            if (!shaderMissingLogged) {
+                shaderMissingLogged = true;
+                LOGGER.warn("[snow] snow:starfield shader unavailable - stars skipped this frame");
+            }
+            return;
+        }
+        if (!ensureStarBuffer()) {
+            return;
+        }
         double sidereal = CelestialSky.siderealAngleRadians(dayTime, partialTick);
         double cosLst = Math.cos(sidereal);
         double sinLst = Math.sin(sidereal);
         double cosLat = Math.cos(CelestialSky.OBSERVER_LATITUDE_RADIANS);
         double sinLat = Math.sin(CelestialSky.OBSERVER_LATITUDE_RADIANS);
 
-        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
-        buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        for (int row = 0; row < STAR_DEC_SEGMENTS; row++) {
-            int row0 = row * STAR_COLS;
-            int row1 = (row + 1) * STAR_COLS;
-            for (int column = 0; column < STAR_RA_SEGMENTS; column++) {
-                emitStarVertex(buffer, row0 + column, cosLst, sinLst, cosLat, sinLat,
-                        starVisibility);
-                emitStarVertex(buffer, row0 + column + 1, cosLst, sinLst, cosLat, sinLat,
-                        starVisibility);
-                emitStarVertex(buffer, row1 + column + 1, cosLst, sinLst, cosLat, sinLat,
-                        starVisibility);
-                emitStarVertex(buffer, row1 + column, cosLst, sinLst, cosLat, sinLat,
-                        starVisibility);
-            }
+        // World up direction transformed into equatorial coordinates: R^T * (0,1,0), where R
+        // maps equatorial -> world (x east, y up, z south). The shader dots each equatorial
+        // star direction with UpDir to get its world elevation for horizon extinction.
+        Uniform upUniform = shader.getUniform("UpDir");
+        if (upUniform != null) {
+            upUniform.set((float) (cosLat * cosLst), (float) (cosLat * sinLst), (float) sinLat);
         }
-        BufferUploader.drawWithShader(buffer.end());
-    }
+        Uniform visibilityUniform = shader.getUniform("StarVisibility");
+        if (visibilityUniform != null) {
+            visibilityUniform.set(starVisibility);
+        }
 
-    private static void emitStarVertex(BufferBuilder buffer, int index, double cosLst,
-                                       double sinLst, double cosLat, double sinLat,
-                                       float starVisibility) {
-        double xEq = STAR_EQ_X[index];
-        double yEq = STAR_EQ_Y[index];
-        double zEq = STAR_EQ_Z[index];
-        // CelestialSky.equatorialToWorld: +X east, +Y up, +Z south (so world Z = -north).
-        double east = -xEq * sinLst + yEq * cosLst;
-        double north = -sinLat * cosLst * xEq - sinLat * sinLst * yEq + cosLat * zEq;
-        double up = cosLat * cosLst * xEq + cosLat * sinLst * yEq + sinLat * zEq;
-        // Atmospheric extinction: stars fade smoothly into nothing toward the horizon (and
-        // vanish below it), so the additive star field never forms a bright horizon-parallel
-        // band under the fading night cloud deck. The factor modulates the additive COLOR
-        // (not alpha) because the position_tex_color shader discards fragments with alpha
-        // below 0.1, which would create a hard star cut-off line instead of a smooth fade.
-        float extinction = AtmosphereSky.starHorizonExtinction((float) up);
-        buffer.vertex(east * SKY_RADIUS, up * SKY_RADIUS, -north * SKY_RADIUS)
-                .uv(STAR_U[index], STAR_V[index])
-                .color(extinction, extinction, extinction, starVisibility)
-                .endVertex();
+        // Equatorial -> world rotation (same math as CelestialSky.equatorialToWorld):
+        // +X east, +Y up, +Z south (world Z = -north). Column-major JOML set(column,row,value).
+        Matrix4f equatorialToWorld = new Matrix4f();
+        equatorialToWorld.set(0, 0, (float) (-sinLst));
+        equatorialToWorld.set(0, 1, (float) (cosLat * cosLst));
+        equatorialToWorld.set(0, 2, (float) (sinLat * cosLst));
+        equatorialToWorld.set(1, 0, (float) cosLst);
+        equatorialToWorld.set(1, 1, (float) (cosLat * sinLst));
+        equatorialToWorld.set(1, 2, (float) (sinLat * sinLst));
+        equatorialToWorld.set(2, 1, (float) sinLat);
+        equatorialToWorld.set(2, 2, (float) (-cosLat));
+        // View rotation (look direction) * equatorial rotation: stars at infinity, no parallax.
+        Matrix4f modelView = new Matrix4f(poseStack.last().pose()).mul(equatorialToWorld);
+
+        RenderSystem.enableBlend();
+        RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA,
+                GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE,
+                GlStateManager.DestFactor.ZERO);
+        RenderSystem.setShader(() -> shader);
+        RenderSystem.setShaderTexture(0, STAR_MAP_TEXTURE);
+        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+        starBuffer.bind();
+        try {
+            starBuffer.drawWithShader(modelView, projectionMatrix, shader);
+        } finally {
+            VertexBuffer.unbind();
+        }
     }
 
     /** Camera-facing sun and moon billboards at the real celestial directions. */
@@ -412,7 +487,9 @@ public final class SnowSkyRenderer {
         LOGGER.info("[snow] realistic sky renderer active: regime={} kind={} horizon=({}, {}, {}) "
                         + "zenith=({}, {}, {}) cloudTint=({}, {}, {}) starVisibility={} "
                         + "overcast={} daylight={} sunY={} moonY={} "
-                        + "starMap=NASA_Deep_Star_Maps_2020_2048x1024 observerLatitudeDeg={} "
+                        + "starMap=NASA_Deep_Star_Maps_2020_2048x1024 savedStaticTexture=true "
+                        + "starRenderMode=STATIC_GPU_BUFFER+GPU_EXTINCTION_SHADER "
+                        + "perFrameStarMeshBuilds=0 skyDome={}x{} observerLatitudeDeg={} "
                         + "siderealRotationsPerDay={}",
                 regime, kind,
                 colors.horizon().r(), colors.horizon().g(), colors.horizon().b(),
@@ -420,6 +497,7 @@ public final class SnowSkyRenderer {
                 colors.cloudTint().r(), colors.cloudTint().g(), colors.cloudTint().b(),
                 colors.starVisibility(), colors.overcast(), colors.daylight(),
                 colors.sunY(), colors.moonY(),
+                SKY_RINGS, SKY_SEGMENTS,
                 CelestialSky.OBSERVER_LATITUDE_DEGREES,
                 CelestialSky.SIDEREAL_ROTATIONS_PER_SOLAR_DAY);
     }

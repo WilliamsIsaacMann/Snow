@@ -2,9 +2,9 @@ package com.snow.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import com.snow.core.AtmosphereSky;
@@ -18,6 +18,7 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FogType;
+import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
 /**
@@ -44,41 +45,28 @@ import org.slf4j.Logger;
  *       {@link AtmosphereSky}: neutral near-white by day, neutral dim gray at night), so the
  *       fog shells, terrain fog, cloud horizon and sky dome converge to one color instead of a
  *       detached white band.</li>
- *   <li>All shells are emitted into one position_color buffer in a single draw call (32 shells
- *       x 12 rings x 32 segments), and every GL/modelview state is restored in a finally
- *       block.</li>
+ *   <li><b>Static GPU sphere:</b> one white unit-sphere vertex buffer (10 rings x 20 segments,
+ *       800 quad vertices, built once on the render thread) is reused for every shell and every
+ *       frame. Each shell is a single scaled {@code drawWithShader} call with the fog color and
+ *       shell alpha set through the shader color modulator - no per-frame sphere vertex
+ *       generation or buffer upload at all (the previous renderer built and uploaded ~49,000
+ *       vertices per frame). 32 shells stay 32 draw calls; the fog expensive part (the
+ *       {@link VolumeFog#shellAlphas} extinction math) runs once per frame on the CPU.</li>
  * </ul>
  *
  * <p>Normal worlds, the menu world, other dimensions and underwater views never draw this
- * volume (the caller only runs for Snow-managed worlds).</p>
+ * volume (the caller only runs for Snow-managed worlds). Every GL/modelview state is restored
+ * in a finally block.</p>
  */
 public final class SnowFogVolumeRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final int RINGS = 12;
-    private static final int SEGMENTS = 32;
+    private static final int RINGS = 10;
+    private static final int SEGMENTS = 20;
     private static final int GRID_WIDTH = SEGMENTS + 1;
-    private static final float[] UNIT_X;
-    private static final float[] UNIT_Y;
-    private static final float[] UNIT_Z;
 
-    static {
-        int gridSize = (RINGS + 1) * GRID_WIDTH;
-        UNIT_X = new float[gridSize];
-        UNIT_Y = new float[gridSize];
-        UNIT_Z = new float[gridSize];
-        for (int ring = 0; ring <= RINGS; ring++) {
-            double theta = -Math.PI / 2.0d + Math.PI * (double) ring / (double) RINGS;
-            float y = (float) Math.sin(theta);
-            float horizontal = (float) Math.cos(theta);
-            for (int segment = 0; segment <= SEGMENTS; segment++) {
-                double phi = 2.0d * Math.PI * (double) segment / (double) SEGMENTS;
-                int index = ring * GRID_WIDTH + segment;
-                UNIT_X[index] = horizontal * (float) Math.cos(phi);
-                UNIT_Y[index] = y;
-                UNIT_Z[index] = horizontal * (float) Math.sin(phi);
-            }
-        }
-    }
+    /** Static unit-sphere VBO (white POSITION_COLOR vertices), created once on render thread. */
+    private static VertexBuffer unitSphereBuffer;
+    private static boolean unitSphereFailed;
 
     private static boolean activationLogged;
     private static SnowWeather.Kind settledLoggedKind;
@@ -121,6 +109,13 @@ public final class SnowFogVolumeRenderer {
             AtmosphereSky.SkyColors colors = AtmosphereSky.compute(harshness, snowfall,
                     level.getDayTime(), partialTick);
             AtmosphereSky.RGB fogColor = colors.horizon();
+            if (!ensureUnitSphereBuffer()) {
+                return;
+            }
+            ShaderInstance positionColorShader = GameRenderer.getPositionColorShader();
+            if (positionColorShader == null) {
+                return;
+            }
             logIfNeeded(harshness, snowfall, strength, opacity, near, far, extinction, alphas);
 
             float[] previousColor = RenderSystem.getShaderColor();
@@ -132,7 +127,9 @@ public final class SnowFogVolumeRenderer {
             RenderSystem.getModelViewStack().pushPose();
             try {
                 // Camera-centered sphere geometry in eye space: identity modelview + the active
-                // camera projection matrix projects the shells exactly around the camera.
+                // camera projection matrix projects the shells exactly around the camera. Each
+                // shell is the static unit sphere scaled by its radius via drawWithShader's
+                // explicit modelview argument (no pose mutation per shell).
                 RenderSystem.getModelViewStack().setIdentity();
                 RenderSystem.applyModelViewMatrix();
                 RenderSystem.disableCull(); // camera is inside every shell
@@ -140,22 +137,28 @@ public final class SnowFogVolumeRenderer {
                 RenderSystem.enableBlend();
                 RenderSystem.defaultBlendFunc();
                 RenderSystem.depthMask(false);
-                RenderSystem.setShader(GameRenderer::getPositionColorShader);
-                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                RenderSystem.setShader(() -> positionColorShader);
+                Matrix4f projection = RenderSystem.getProjectionMatrix();
 
-                BufferBuilder buffer = Tesselator.getInstance().getBuilder();
-                buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-                // Far to near; identical fog color shells commute, but back-to-front matches
-                // normal alpha compositing. All shells stay translucent (outer alpha <= 0.55).
-                for (int shell = alphas.length - 1; shell >= 0; shell--) {
-                    float alpha = alphas[shell];
-                    if (alpha <= 0.0005f) {
-                        continue;
+                unitSphereBuffer.bind();
+                try {
+                    // Far to near; identical fog color shells commute, but back-to-front matches
+                    // normal alpha compositing. All shells stay translucent (outer alpha <= 0.55).
+                    // Shader color = (fog RGB, shell alpha) drives ColorModulator; the VBO vertex
+                    // color is opaque white, so the blended color is fogColor * alpha.
+                    for (int shell = alphas.length - 1; shell >= 0; shell--) {
+                        float alpha = alphas[shell];
+                        if (alpha <= 0.0005f) {
+                            continue;
+                        }
+                        float radius = VolumeFog.shellRadius(shell + 1, alphas.length, near, far);
+                        RenderSystem.setShaderColor(fogColor.r(), fogColor.g(), fogColor.b(), alpha);
+                        Matrix4f scale = new Matrix4f().scale(radius);
+                        unitSphereBuffer.drawWithShader(scale, projection, positionColorShader);
                     }
-                    float radius = VolumeFog.shellRadius(shell + 1, alphas.length, near, far);
-                    emitSphere(buffer, radius, alpha, fogColor);
+                } finally {
+                    VertexBuffer.unbind();
                 }
-                BufferUploader.drawWithShader(buffer.end());
             } finally {
                 RenderSystem.getModelViewStack().popPose();
                 RenderSystem.applyModelViewMatrix();
@@ -176,29 +179,58 @@ public final class SnowFogVolumeRenderer {
         }
     }
 
-    private static void emitSphere(BufferBuilder buffer, float radius, float alpha,
-                                   AtmosphereSky.RGB color) {
-        for (int ring = 0; ring < RINGS; ring++) {
-            int row0 = ring * GRID_WIDTH;
-            int row1 = (ring + 1) * GRID_WIDTH;
-            for (int segment = 0; segment < SEGMENTS; segment++) {
-                int a = row0 + segment;
-                int b = row0 + segment + 1;
-                int c = row1 + segment + 1;
-                int d = row1 + segment;
-                vertex(buffer, a, radius, alpha, color);
-                vertex(buffer, b, radius, alpha, color);
-                vertex(buffer, c, radius, alpha, color);
-                vertex(buffer, d, radius, alpha, color);
+    /**
+     * Uploads the white-unit-sphere VBO once (10 rings x 20 segments, 440 vertices). Every
+     * shell and frame reuses it with a scale matrix, so no per-frame vertex math or upload runs.
+     */
+    private static boolean ensureUnitSphereBuffer() {
+        if (unitSphereBuffer != null && !unitSphereBuffer.isInvalid()) {
+            return true;
+        }
+        if (unitSphereFailed) {
+            return false;
+        }
+        try {
+            BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+            buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+            for (int ring = 0; ring < RINGS; ring++) {
+                int row0 = ring * GRID_WIDTH;
+                int row1 = (ring + 1) * GRID_WIDTH;
+                for (int segment = 0; segment < SEGMENTS; segment++) {
+                    emitUnitSphereVertex(buffer, row0 + segment);
+                    emitUnitSphereVertex(buffer, row0 + segment + 1);
+                    emitUnitSphereVertex(buffer, row1 + segment + 1);
+                    emitUnitSphereVertex(buffer, row1 + segment);
+                }
             }
+            VertexBuffer newBuffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            try {
+                newBuffer.bind();
+                newBuffer.upload(buffer.end());
+            } finally {
+                VertexBuffer.unbind();
+            }
+            unitSphereBuffer = newBuffer;
+            LOGGER.info("[snow] static 3D fog sphere uploaded once: vertices={} ({} rings x {} "
+                            + "segments) mode=STATIC_GPU_BUFFER perFrameSphereMeshBuilds=0",
+                    RINGS * SEGMENTS * 4, RINGS, SEGMENTS);
+            return true;
+        } catch (Throwable failure) {
+            unitSphereFailed = true;
+            LOGGER.error("[snow] static 3D fog sphere upload failed - volume fog disabled", failure);
+            return false;
         }
     }
 
-    private static void vertex(BufferBuilder buffer, int gridIndex, float radius, float alpha,
-                               AtmosphereSky.RGB color) {
-        buffer.vertex(UNIT_X[gridIndex] * radius, UNIT_Y[gridIndex] * radius,
-                        UNIT_Z[gridIndex] * radius)
-                .color(color.r(), color.g(), color.b(), alpha)
+    private static void emitUnitSphereVertex(BufferBuilder buffer, int index) {
+        int row = index / GRID_WIDTH;
+        int segment = index % GRID_WIDTH;
+        double theta = -Math.PI / 2.0d + Math.PI * (double) row / (double) RINGS;
+        double phi = 2.0d * Math.PI * (double) segment / (double) SEGMENTS;
+        float y = (float) Math.sin(theta);
+        float horizontal = (float) Math.cos(theta);
+        buffer.vertex(horizontal * (float) Math.cos(phi), y, horizontal * (float) Math.sin(phi))
+                .color(1.0f, 1.0f, 1.0f, 1.0f)
                 .endVertex();
     }
 
@@ -211,15 +243,16 @@ public final class SnowFogVolumeRenderer {
             LOGGER.info("[snow] 3D volume fog shells active: shells={} near={}m far={}m strength={} "
                             + "snowfall={} extinction={}/m opacity={} translucent=true shape=SPHERE "
                             + "depthTested=true covers=ground+horizon+sky+weather+entities rings={} "
-                            + "segments={} outerShellAlpha={} colorMatchesHorizon=true",
+                            + "segments={} outerShellAlpha={} colorMatchesHorizon=true "
+                            + "staticVbo=true drawCalls={} perFrameSphereMeshBuilds=0",
                     alphas.length, near, far, strength, snowfall, extinction, opacity, RINGS,
-                    SEGMENTS, alphas.length == 0 ? 0.0f : alphas[alphas.length - 1]);
+                    SEGMENTS, alphas.length == 0 ? 0.0f : alphas[alphas.length - 1], alphas.length);
         }
         if (settled && settledLoggedKind != target) {
             settledLoggedKind = target;
             LOGGER.info("[snow] 3D volume fog settled: weather={} shells={} near={}m far={}m "
                             + "snowfall={} opacity={} translucent=true outerShellAlpha={} "
-                            + "sphereFogShape=true",
+                            + "sphereFogShape=true staticVbo=true",
                     target.name(), alphas.length, near, far, snowfall, opacity,
                     alphas.length == 0 ? 0.0f : alphas[alphas.length - 1]);
         }
