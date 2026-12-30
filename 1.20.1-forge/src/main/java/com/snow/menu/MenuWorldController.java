@@ -206,28 +206,11 @@ public final class MenuWorldController {
      */
     private static void resetMenuWorld(Minecraft minecraft) {
         try {
-            java.nio.file.Path config = minecraft.gameDirectory.toPath()
-                    .resolve("config").resolve("snow-client.json");
-            boolean reset = true;
+            com.snow.client.SnowClientConfig.ensureLoaded(minecraft);
+            boolean reset = com.snow.client.SnowClientConfig.resetMenuWorld();
             // The game directory is <instances>/<this instance>/minecraft, so the
             // sibling instance save is two levels up (was wrongly written as one "..").
-            String sourceText = "../../1.12.2(4)/minecraft/saves/New World-";
-            if (java.nio.file.Files.isRegularFile(config)) {
-                com.google.gson.JsonObject json = com.google.gson.JsonParser
-                        .parseString(java.nio.file.Files.readString(config)).getAsJsonObject();
-                if (json.has("resetMenuWorld")) {
-                    reset = json.get("resetMenuWorld").getAsBoolean();
-                }
-                if (json.has("menuWorldSource")) {
-                    sourceText = json.get("menuWorldSource").getAsString();
-                }
-            } else {
-                com.google.gson.JsonObject json = new com.google.gson.JsonObject();
-                json.addProperty("resetMenuWorld", reset);
-                json.addProperty("menuWorldSource", sourceText);
-                java.nio.file.Files.createDirectories(config.getParent());
-                java.nio.file.Files.writeString(config, json.toString());
-            }
+            String sourceText = com.snow.client.SnowClientConfig.menuWorldSource();
             if (!reset) {
                 LOGGER.info("[snow] menu world reset disabled by config");
                 return;

@@ -14,7 +14,7 @@ import java.io.IOException;
 /**
  * Client-only core shader registration for Snow.
  *
- * <p>Registers two minimal textured core shaders under {@code assets/snow/shaders/core/}:</p>
+ * <p>Registers three minimal core shaders under {@code assets/snow/shaders/core/}:</p>
  * <ul>
  *   <li>{@code snow:starfield} ({@code starfield.json/.vsh/.fsh}): evaluates the star
  *       horizon extinction on the GPU ({@code smoothstep(0.02, 0.30, dot(normalize(Position),
@@ -33,6 +33,16 @@ import java.io.IOException;
  *       sky - vanilla's {@code position_tex} JSON blend state is normal alpha and
  *       {@code ShaderInstance.apply()} would otherwise overwrite our additive GL blend with
  *       normal alpha, showing the moon texture's black square.</li>
+ *   <li>{@code snow:clouds} ({@code clouds.json/.vsh/.fsh}): per-pixel volumetric cloud
+ *       shader on a static unit-direction dome VBO. The fragment shader intersects each
+ *       screen ray with the cloud layer's 3D slab of stacked planes (default 3D mode: 5
+ *       deck slices / 4 scud slices across the slab thickness with a bell-shaped alpha
+ *       profile and per-slice shading; 2D mode: one flat plane), computes world-anchored
+ *       cloud UVs per fragment (no coarse polygon UV projection) and applies the horizon haze
+ *       fade. Its JSON declares the SAME normal alpha blend state
+ *       (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) because {@code ShaderInstance.apply()} enforces a
+ *       shader's JSON blend on every draw - a missing blend block would disable blending and
+ *       paint the cloud dome as an opaque wall.</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = Constants.MODID, value = Dist.CLIENT,
@@ -43,9 +53,12 @@ public final class SnowShaders {
             new ResourceLocation(Constants.MODID, "starfield");
     public static final ResourceLocation CELESTIAL_ID =
             new ResourceLocation(Constants.MODID, "celestial");
+    public static final ResourceLocation CLOUDS_ID =
+            new ResourceLocation(Constants.MODID, "clouds");
 
     private static volatile ShaderInstance starfield;
     private static volatile ShaderInstance celestial;
+    private static volatile ShaderInstance clouds;
 
     @SubscribeEvent
     public static void onRegisterShaders(RegisterShadersEvent event) throws IOException {
@@ -57,6 +70,10 @@ public final class SnowShaders {
                 new ShaderInstance(event.getResourceProvider(), CELESTIAL_ID,
                         DefaultVertexFormat.POSITION_TEX),
                 shader -> celestial = shader);
+        event.registerShader(
+                new ShaderInstance(event.getResourceProvider(), CLOUDS_ID,
+                        DefaultVertexFormat.POSITION),
+                shader -> clouds = shader);
     }
 
     /** Current starfield shader instance, or null before the first resource reload finishes. */
@@ -67,6 +84,11 @@ public final class SnowShaders {
     /** Current additive sun/moon shader, or null before the first resource reload finishes. */
     public static ShaderInstance celestial() {
         return celestial;
+    }
+
+    /** Current volumetric cloud shader, or null before the first resource reload finishes. */
+    public static ShaderInstance clouds() {
+        return clouds;
     }
 
     private SnowShaders() {

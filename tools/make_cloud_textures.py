@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
-"""Generates the realistic weather-specific cloud deck textures for Snow worlds.
+"""Generates the smooth, realistic weather-specific cloud deck textures for Snow worlds.
 
-Five tileable RGBA cloud layers drive the in-game cloud decks (see SnowCloudRenderer):
-``clouds_stratus.png`` (broken light-snow stratocumulus with real clear-sky lanes),
-``clouds_medium.png`` (thicker altostratus veil), ``clouds_heavy.png`` (nimbostratus),
-``clouds_blizzard.png`` (dark wind-streaked storm nimbostratus) and ``clouds_scud.png``
-(ragged stratus fractus / pannus shreds below the deck). Each sheet also gets a white-RGB
-``*_mask.png`` twin that carries ONLY the coverage alpha: the renderer draws that mask in the
-fog/horizon color over the cloud deck near the horizon (aerial perspective), so distant
-clouds dissolve into haze color while still covering the sky instead of vanishing into a
-cloud-free band.
+Six tileable RGBA cloud layers drive the in-game cloud decks (see SnowCloudRenderer):
+``clouds_clear.png`` (sparse fair-weather cloud banks), ``clouds_stratus.png`` (broken
+light-snow stratocumulus), ``clouds_medium.png`` (smooth altostratus veil),
+``clouds_heavy.png`` (soft dark nimbostratus deck), ``clouds_blizzard.png`` (darker
+wind-streaked storm deck) and ``clouds_scud.png`` (low elongated pannus shreds). Each
+sheet also gets a white-RGB ``*_mask.png`` twin carrying ONLY the coverage alpha: the
+renderer uses that mask for the aerial-perspective haze toward the horizon so distant
+clouds dissolve into the exact horizon/fog color without a cloud-free band.
 
-Unlike isotropic fractal noise, the sheets are built from real cloud morphology:
+Morphology (rewritten in round 23 after the older cellular Worley clouds read as
+blocky and scattered):
 
-* Stratocumulus: periodic Worley cellular billows (rounded clumps with darker lanes) gated by
-  a larger-scale coverage field, warped so cells are irregular, with sun-side relief shading
-  and grey thick bases.
-* Altostratus: smooth wind-drawn (anisotropic) undulating veil with faint fibrous streaks,
-  almost no cells.
-* Nimbostratus: very smooth, almost featureless dark base with broad rolling undulation only.
-* Blizzard nimbostratus: darker, denser, wind-streaked turbulent bands.
-* Scud: elongated tattered strips stretched along the wind axis.
+* All sheets are built from smooth, periodic, wind-elongated fractal fields that are
+  domain-warped into organic cloud banks, combined with heavily Gaussian-blurred
+  low-frequency billows (rounded puffs with no hard cellular grid), then thresholded
+  with wide smoothstep ramps and a final periodic blur so every outline is soft and
+  anti-aliased - no jagged cells, no tiny scattered speckles.
+* Stratocumulus / fair-weather clouds: a few large wind-stretched cloud banks with
+  broad, gentle billows. The clear sheet is literally the high-density core of the
+  SAME field used for the stratus sheet (higher coverage threshold, ~27% coverage vs
+  ~60%), so fair-weather clouds are fewer, larger coherent banks and clear<->snow
+  transitions grow/shrink the same cloud positions instead of popping clouds.
+* Altostratus: a continuous soft grey veil with slow rolling undulation, no cells.
+* Nimbostratus / blizzard: smooth dark decks with broad soft billows / wind streaks
+  and gentle baked underside shading; no golf-ball cells.
+* Scud: soft, low, wind-stretched wisps with feathered translucent edges.
 
 Usage: python3 Snow/tools/make_cloud_textures.py [--preview DIR]
 """
@@ -51,8 +57,7 @@ def band_noise(n: int, k_lo: float, k_hi: float, beta: float, rng: np.random.Gen
     ca, sa = np.cos(angle), np.sin(angle)
     kr = fx[None, :] * ca + fy[:, None] * sa
     ks = -fx[None, :] * sa + fy[:, None] * ca
-    # stretch_x > 1 elongates features along the X (wind) axis: the band-pass acts on a
-    # frequency scaled by stretch, so low frequencies survive along the stretched axis.
+    # stretch_x > 1 elongates features along the X (wind) axis.
     k = np.sqrt((kr * stretch_x) ** 2 + (ks * stretch_y) ** 2)
     lo = np.clip((k - k_lo) / (0.25 * k_lo + 1e-6), 0.0, 1.0)
     hi = np.clip((k_hi - k) / (0.25 * k_hi + 1e-6), 0.0, 1.0)
@@ -113,13 +118,7 @@ def periodic_blur(field: np.ndarray, radius: float) -> np.ndarray:
 
 def worley_bumps(n: int, cells_x: int, cells_y: int, rng: np.random.Generator,
                  jitter: float = 0.95) -> tuple[np.ndarray, np.ndarray]:
-    """Periodic jittered-grid cellular noise: returns (f1_normalized, bump).
-
-    ``f1_normalized`` is 0 at cell feature points and rises to ~1 on cell borders;
-    ``bump`` is 1 at the rounded cell centers and 0 at the darker lanes between cells.
-    Cells are ``cells_x`` across and ``cells_y`` down, so cells_y < cells_x stretches the
-    clumps along the wind (texture U) axis.
-    """
+    """Periodic jittered-grid cellular noise: returns (f1_normalized, bump)."""
     ys, xs = np.mgrid[0:n, 0:n].astype(np.float64)
     px = xs / n * cells_x
     py = ys / n * cells_y
@@ -144,33 +143,27 @@ def worley_bumps(n: int, cells_x: int, cells_y: int, rng: np.random.Generator,
     return f1n, bump
 
 
-def cell_field(n: int, rng: np.random.Generator, cells_x: int, cells_y: int,
-               warp_coarse: float = 18.0, warp_fine: float = 4.0) -> np.ndarray:
-    """Rounded cellular billows warped so the clumps are irregular, not a neat grid."""
+def soft_billows(n: int, rng: np.random.Generator, cells_x: int, cells_y: int,
+                 blur_radius: float, warp_coarse: float = 18.0,
+                 warp_fine: float = 4.0) -> np.ndarray:
+    """Low-frequency rounded puffs with all cell borders Gaussian-blurred away."""
     _, bump = worley_bumps(n, cells_x, cells_y, rng)
-    field = bump.astype(np.float64)
+    bump = periodic_blur(bump, blur_radius)
     if warp_coarse > 0.0:
-        field = warp(field, rng, warp_coarse, 1.0, 3.5)
+        bump = warp(bump, rng, warp_coarse, 0.9, 3.0)
     if warp_fine > 0.0:
-        field = warp(field, rng, warp_fine, 3.0, 12.0)
-    return norm01(field)
+        bump = warp(bump, rng, warp_fine, 3.0, 10.0)
+    return norm01(bump)
 
 
 def shaded_rgb(alpha_density: np.ndarray, cfg: dict, rng: np.random.Generator) -> np.ndarray:
-    """Baked underside lighting: bright thin edges, grey thick bases, real relief shading.
-
-    ``alpha_density`` is a 0..1 thickness field. A blurred copy acts as a cloud-top height
-    field: its gradient gives a surface normal that is lit from above-left (the sun above the
-    deck), so billows facing the light turn bright white while their lee sides and thick
-    cloud bases stay blue-grey. ``thick_dark`` dims optically thick bases further and
-    ``mottle`` adds slow large-scale brightness drift.
-    """
+    """Soft baked underside lighting: white cloud tops, grey thick bases, gentle relief."""
     n = alpha_density.shape[0]
     thickness = smoothstep(0.15, 0.92, alpha_density)
-    height = periodic_blur(alpha_density, cfg.get("relief_radius", 9.0))
+    height = periodic_blur(alpha_density, cfg.get("relief_radius", 16.0))
     gx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 0.5
     gy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * 0.5
-    slope = cfg.get("relief_scale", 120.0)
+    slope = cfg.get("relief_scale", 100.0)
     nx = -gx * slope
     ny = -gy * slope
     nz = np.ones_like(nx)
@@ -181,15 +174,14 @@ def shaded_rgb(alpha_density: np.ndarray, cfg: dict, rng: np.random.Generator) -
     # Light from upper-left and above (image y points down, so light y is negative).
     lx, ly, lz = -0.42, -0.52, 0.74
     lambert = np.clip(nx * lx + ny * ly + nz * lz, 0.0, 1.0)
-    broad = band_noise(n, 1.0, 5.0, 1.25, rng, stretch_x=cfg.get("broad_stretch", 1.3))
+    broad = band_noise(n, 1.0, 5.0, 1.25, rng, stretch_x=cfg.get("broad_stretch", 1.4))
     broad = norm01(broad)
-    brightness = (cfg["base"] - cfg.get("thick_dark", 0.18) * thickness
-                  + cfg.get("relief", 0.20) * (lambert - 0.62)
+    brightness = (cfg["base"] - cfg.get("thick_dark", 0.14) * thickness
+                  + cfg.get("relief", 0.17) * (lambert - 0.62)
                   + cfg.get("mottle", 0.035) * (broad - 0.5) * 2.0)
-    # Thin edges catch light: push the outermost fringe toward bright white.
     edge_light = (1.0 - thickness) * cfg.get("edge_lift", 0.04)
     brightness = brightness + edge_light
-    brightness = np.clip(brightness, cfg.get("min_bright", 0.42), 0.992)
+    brightness = np.clip(brightness, cfg.get("min_bright", 0.55), 0.992)
     rgb = np.stack([brightness * 0.992, brightness * 0.996, brightness * 1.0], axis=-1)
     return np.clip(rgb, 0.0, 1.0)
 
@@ -197,137 +189,6 @@ def shaded_rgb(alpha_density: np.ndarray, cfg: dict, rng: np.random.Generator) -
 def make_rgba(alpha: np.ndarray, rgb: np.ndarray) -> Image.Image:
     rgba = np.concatenate([rgb * 255.0, alpha[..., None] * 255.0], axis=-1)
     return Image.fromarray(np.clip(np.rint(rgba), 0, 255).astype(np.uint8), "RGBA")
-
-
-def _stratus_fields(seed: int = 1911, n: int = SIZE):
-    """Shared broken-stratocumulus density field used by both the snowing stratus sheet and
-    the sparser clear-weather fair-weather cloud sheet (so clear-sky clouds are literally the
-    dense cores of the same cloud banks - no cloud ever teleports or pops between the two
-    sheets, only thinner fringes grow/shrink around the same clump positions)."""
-    rng = np.random.default_rng(seed)
-    # Large-scale cloud banks and open lanes.
-    cover = band_noise(n, 1.0, 3.6, 1.25, rng, stretch_x=1.15, stretch_y=0.95)
-    cover = warp(cover, rng, 22.0, 1.0, 3.0)
-    cover = norm01(cover)
-    # Three scales of rounded cellular billows (Perlin-Worley style): big rolls, medium
-    # clumps and small puffs, each co-located inside the coverage banks.
-    big = cell_field(n, rng, 6, 5, 16.0, 4.0)
-    med = cell_field(n, rng, 13, 10, 12.0, 3.0)
-    small = cell_field(n, rng, 27, 21, 7.0, 2.0)
-    bumps = norm01(0.52 * big + 0.32 * med + 0.16 * small)
-    detail = band_noise(n, 18.0, 60.0, 1.5, rng, stretch_x=1.1)
-    detail = norm01(detail)
-    # Coverage gates the cells so open lanes stay clear and bank cores build up.
-    field = (0.42 * cover + 0.46 * bumps * (0.22 + 0.78 * cover)
-             + 0.07 * bumps + 0.05 * detail)
-    field = warp(field, rng, 4.0, 5.0, 20.0)
-    field = norm01(field)
-    er = band_noise(n, 22.0, 80.0, 1.4, rng)
-    shade_rng = np.random.default_rng(seed + 77)
-    return field, er, shade_rng
-
-
-def stratocumulus(n: int = SIZE) -> Image.Image:
-    """Broken stratocumulus (plain snow): cellular clumps in banks with clear-sky lanes."""
-    field, er, shade_rng = _stratus_fields(1911, n)
-    # Ragged but defined fluffy outline (finer erosion breaks the smooth contour).
-    alpha = smoothstep(0.42, 0.53, field + er * 0.028)
-    density = np.clip(smoothstep(0.40, 0.86, field) + 0.10 * (alpha - 0.5), 0.0, 1.0)
-    rgb = shaded_rgb(density, dict(base=0.955, thick_dark=0.20, relief=0.26,
-                                   relief_radius=9.0, relief_scale=120.0, mottle=0.04,
-                                   edge_lift=0.06, min_bright=0.55), shade_rng)
-    return make_rgba(alpha, rgb)
-
-
-def clear_sky_clouds(n: int = SIZE) -> Image.Image:
-    """Clear-weather fair-weather clouds: only the dense cores of the same stratocumulus
-    banks, so the clear day/night keeps visibly fewer, well-separated drifting clouds and the
-    same clump positions persist when the weather thickens or clears."""
-    field, er, shade_rng = _stratus_fields(1911, n)
-    alpha = smoothstep(0.565, 0.66, field + er * 0.022)
-    density = np.clip(smoothstep(0.56, 0.92, field) + 0.10 * (alpha - 0.5), 0.0, 1.0)
-    rgb = shaded_rgb(density, dict(base=0.965, thick_dark=0.19, relief=0.24,
-                                   relief_radius=9.0, relief_scale=120.0, mottle=0.03,
-                                   edge_lift=0.05, min_bright=0.58), shade_rng)
-    return make_rgba(alpha, rgb)
-
-
-def altostratus(n: int = SIZE) -> Image.Image:
-    """Altostratus veil: continuous gray sheet with broad soft billows and slow waves."""
-    rng = np.random.default_rng(1912)
-    waves = band_noise(n, 1.2, 5.0, 1.35, rng, stretch_x=1.45, stretch_y=0.9)
-    waves = warp(waves, rng, 34.0, 1.0, 2.6)
-    waves = norm01(waves)
-    billow = cell_field(n, rng, 8, 6, 20.0, 5.0)
-    soft = band_noise(n, 4.0, 14.0, 1.55, rng, stretch_x=1.6, stretch_y=0.95)
-    soft = warp(soft, rng, 18.0, 1.0, 4.0)
-    soft = norm01(soft)
-    field = norm01(0.50 * waves + 0.26 * billow + 0.24 * soft)
-    # One continuous veil, only a few slightly thinner translucent windows.
-    alpha = 0.90 + 0.10 * smoothstep(0.15, 0.45, field)
-    density = np.clip(0.22 + 0.76 * field, 0.0, 1.0)
-    rgb = shaded_rgb(density, dict(base=0.93, thick_dark=0.22, relief=0.26,
-                                   relief_radius=16.0, relief_scale=120.0, mottle=0.05,
-                                   broad_stretch=1.5, edge_lift=0.02, min_bright=0.58), rng)
-    return make_rgba(alpha, rgb)
-
-
-def nimbostratus(n: int = SIZE, seed: int = 1913, base: float = 0.83) -> Image.Image:
-    """Nimbostratus: thick dark deck with ragged, soft cloud-base billows."""
-    rng = np.random.default_rng(seed)
-    roll = band_noise(n, 1.0, 3.5, 1.35, rng, stretch_x=1.35, stretch_y=0.95)
-    roll = warp(roll, rng, 36.0, 1.0, 2.4)
-    roll = norm01(roll)
-    billow = cell_field(n, rng, 9, 7, 18.0, 4.5)
-    soft = band_noise(n, 3.0, 11.0, 1.45, rng, stretch_x=1.5, stretch_y=0.9)
-    soft = warp(soft, rng, 16.0, 1.0, 3.5)
-    soft = norm01(soft)
-    field = norm01(0.40 * roll + 0.34 * billow + 0.26 * soft)
-    alpha = 0.95 + 0.05 * smoothstep(0.12, 0.5, field)
-    density = np.clip(0.18 + 0.82 * field, 0.0, 1.0)
-    rgb = shaded_rgb(density, dict(base=base, thick_dark=0.22, relief=0.34,
-                                   relief_radius=12.0, relief_scale=140.0, mottle=0.045,
-                                   broad_stretch=1.4, edge_lift=0.0, min_bright=0.42), rng)
-    return make_rgba(alpha, rgb)
-
-
-def blizzard_deck(n: int = SIZE) -> Image.Image:
-    """Storm nimbostratus: darker, denser, ragged turbulent cloud bases."""
-    rng = np.random.default_rng(1914)
-    roll = band_noise(n, 1.0, 3.2, 1.3, rng, stretch_x=1.45, stretch_y=0.9)
-    roll = warp(roll, rng, 30.0, 1.0, 2.4)
-    roll = norm01(roll)
-    turb = band_noise(n, 2.5, 11.0, 1.4, rng, stretch_x=1.9, stretch_y=0.85)
-    turb = warp(turb, rng, 18.0, 1.0, 3.6)
-    turb = norm01(turb)
-    cell = cell_field(n, rng, 11, 7, 16.0, 4.0)
-    field = norm01(0.32 * roll + 0.32 * turb + 0.36 * cell)
-    alpha = np.ones_like(field)
-    density = np.clip(0.15 + 0.85 * field, 0.0, 1.0)
-    rgb = shaded_rgb(density, dict(base=0.64, thick_dark=0.25, relief=0.42,
-                                   relief_radius=10.0, relief_scale=160.0, mottle=0.05,
-                                   broad_stretch=1.6, edge_lift=0.0, min_bright=0.24), rng)
-    return make_rgba(alpha, rgb)
-
-
-def scud(n: int = SIZE) -> Image.Image:
-    """Stratus fractus / pannus: tattered dark shreds stretched along the wind."""
-    rng = np.random.default_rng(1915)
-    base = band_noise(n, 2.0, 8.0, 1.45, rng, stretch_x=2.6, stretch_y=0.8)
-    base = warp(base, rng, 18.0, 1.0, 3.0)
-    base = norm01(base)
-    shred = band_noise(n, 7.0, 28.0, 1.4, rng, stretch_x=2.4, stretch_y=0.85)
-    shred = warp(shred, rng, 6.0, 2.5, 10.0)
-    shred = norm01(shred)
-    field = norm01(0.66 * base + 0.34 * shred)
-    er = band_noise(n, 16.0, 56.0, 1.5, rng, stretch_x=2.0)
-    alpha = smoothstep(0.54, 0.68, field + er * 0.035)
-    alpha *= 0.74 + 0.26 * smoothstep(0.5, 0.82, field)
-    density = np.clip(field, 0.0, 1.0)
-    rgb = shaded_rgb(density, dict(base=0.76, thick_dark=0.14, relief=0.16,
-                                   relief_radius=8.0, relief_scale=100.0, mottle=0.045,
-                                   broad_stretch=1.8, edge_lift=0.03, min_bright=0.42), rng)
-    return make_rgba(alpha, rgb)
 
 
 def make_mask(rgba: Image.Image) -> Image.Image:
@@ -339,11 +200,144 @@ def make_mask(rgba: Image.Image) -> Image.Image:
     return Image.fromarray(out, "RGBA")
 
 
+def _cumulus_field(seed: int = 2101, n: int = SIZE) -> np.ndarray:
+    """Shared smooth broken-cloud field: a few large wind-stretched banks + soft billows.
+
+    The coverage bank field dominates and the finished field is blurred at radius 2.7, so
+    cloud masses are large and connected with soft rolling contours - small isolated puffs
+    and speckles are smoothed away instead of scattering across the sky.
+    """
+    rng = np.random.default_rng(seed)
+    cover = band_noise(n, 0.6, 1.9, 1.30, rng, stretch_x=1.9, stretch_y=0.82)
+    cover = norm01(warp(cover, rng, 24.0, 0.6, 2.0))
+    big = soft_billows(n, rng, 4, 3, 16.0, 22.0, 6.0)
+    medium = soft_billows(n, rng, 7, 5, 11.0, 14.0, 4.0)
+    fine = norm01(warp(band_noise(n, 2.0, 7.0, 1.55, rng, stretch_x=1.3, stretch_y=0.95),
+                       rng, 10.0, 1.0, 4.0))
+    detail = norm01(band_noise(n, 8.0, 24.0, 1.5, rng, stretch_x=1.2, stretch_y=1.0))
+    field = norm01(0.42 * cover + 0.27 * big + 0.11 * medium + 0.15 * fine + 0.05 * detail)
+    return periodic_blur(field, 2.7)
+
+
+def _cumulus_tex(field: np.ndarray, rng: np.random.Generator, lo: float, hi: float,
+                 edge_soft: float, shade: dict) -> Image.Image:
+    raw = smoothstep(lo, hi, field)
+    alpha = np.clip((periodic_blur(raw, edge_soft) - 0.012) / 0.988, 0.0, 1.0)
+    density = np.clip(smoothstep(lo, hi + 0.24, field), 0.0, 1.0)
+    rgb = shaded_rgb(density, shade, rng)
+    for channel in range(3):
+        rgb[..., channel] = np.clip(periodic_blur(rgb[..., channel], 1.4), 0.0, 1.0)
+    return make_rgba(alpha, rgb)
+
+
+def stratocumulus(n: int = SIZE) -> Image.Image:
+    """Broken light-snow stratocumulus: large smooth cloud banks with open sky lanes."""
+    field = _cumulus_field(2101, n)
+    return _cumulus_tex(field, np.random.default_rng(3002), 0.34, 0.49, 2.2,
+                        dict(base=0.93, thick_dark=0.13, relief=0.17, relief_radius=18.0,
+                             relief_scale=100.0, mottle=0.04, edge_lift=0.06, min_bright=0.64))
+
+
+def clear_sky_clouds(n: int = SIZE) -> Image.Image:
+    """Fair-weather clouds: high-density cores of the SAME smooth stratocumulus field.
+
+    An extra wide periodic blur (radius 22) dissolves small isolated puffs before the high
+    threshold, leaving only large coherent fair-weather banks that still sit on the same
+    dense cores of the stratus field (no pop between clear and snow).
+    """
+    field = norm01(periodic_blur(_cumulus_field(2101, n), 22.0))
+    return _cumulus_tex(field, np.random.default_rng(3001), 0.65, 0.75, 2.4,
+                        dict(base=0.94, thick_dark=0.10, relief=0.15, relief_radius=20.0,
+                             relief_scale=95.0, mottle=0.03, edge_lift=0.06, min_bright=0.68))
+
+
+def _overcast_field(seed: int, n: int = SIZE, stretch: float = 1.6) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    roll = band_noise(n, 0.8, 2.6, 1.45, rng, stretch_x=stretch, stretch_y=0.88)
+    roll = norm01(warp(roll, rng, 30.0, 0.8, 2.2))
+    billow = soft_billows(n, rng, 4, 3, 20.0, 3.0, 0.0)
+    soft = band_noise(n, 2.0, 7.0, 1.55, rng, stretch_x=stretch, stretch_y=0.9)
+    soft = norm01(warp(soft, rng, 16.0, 1.0, 3.2))
+    field = norm01(0.52 * roll + 0.22 * billow + 0.26 * soft)
+    return periodic_blur(field, 1.1)
+
+
+def _overcast_tex(field: np.ndarray, rng: np.random.Generator, alpha_base: float,
+                  shade: dict, density_base: float) -> Image.Image:
+    alpha = alpha_base + (1.0 - alpha_base) * smoothstep(0.12, 0.55, field)
+    alpha = periodic_blur(np.clip(alpha, 0.0, 1.0), 1.6)
+    density = np.clip(density_base + (1.0 - density_base) * smoothstep(0.05, 0.93, field),
+                      0.0, 1.0)
+    rgb = shaded_rgb(density, shade, rng)
+    for channel in range(3):
+        rgb[..., channel] = np.clip(periodic_blur(rgb[..., channel], 1.6), 0.0, 1.0)
+    return make_rgba(alpha, rgb)
+
+
+def altostratus(n: int = SIZE) -> Image.Image:
+    """Altostratus: continuous soft grey veil with slow rolling undulation, no cells."""
+    field = _overcast_field(2112, n, 1.6)
+    return _overcast_tex(field, np.random.default_rng(3003), 0.90,
+                         dict(base=0.92, thick_dark=0.15, relief=0.13, relief_radius=28.0,
+                              relief_scale=70.0, mottle=0.045, broad_stretch=1.5,
+                              edge_lift=0.02, min_bright=0.70), 0.35)
+
+
+def nimbostratus(n: int = SIZE) -> Image.Image:
+    """Nimbostratus: thick dark deck with smooth broad rolling billows, no hard cells."""
+    field = _overcast_field(2113, n, 1.45)
+    return _overcast_tex(field, np.random.default_rng(3004), 0.94,
+                         dict(base=0.80, thick_dark=0.18, relief=0.19, relief_radius=26.0,
+                              relief_scale=90.0, mottle=0.05, broad_stretch=1.4,
+                              edge_lift=0.0, min_bright=0.52), 0.20)
+
+
+def blizzard_deck(n: int = SIZE) -> Image.Image:
+    """Storm nimbostratus: darker smooth wind-streaked cloud base."""
+    rng = np.random.default_rng(2114)
+    roll = norm01(warp(band_noise(n, 0.7, 2.4, 1.35, rng, stretch_x=1.95, stretch_y=0.82),
+                       rng, 30.0, 0.7, 2.0))
+    streak = norm01(warp(band_noise(n, 1.8, 6.5, 1.5, rng, stretch_x=2.4, stretch_y=0.82),
+                         rng, 18.0, 0.9, 3.0))
+    soft = norm01(warp(band_noise(n, 2.5, 9.0, 1.55, rng, stretch_x=1.8, stretch_y=0.85),
+                       rng, 14.0, 1.0, 2.8))
+    field = periodic_blur(norm01(0.42 * roll + 0.34 * streak + 0.24 * soft), 1.2)
+    density = np.clip(0.18 + 0.82 * smoothstep(0.03, 0.9, field), 0.0, 1.0)
+    rgb = shaded_rgb(density, dict(base=0.62, thick_dark=0.22, relief=0.30,
+                                   relief_radius=22.0, relief_scale=110.0, mottle=0.045,
+                                   broad_stretch=1.6, edge_lift=0.0, min_bright=0.26),
+                     np.random.default_rng(3005))
+    for channel in range(3):
+        rgb[..., channel] = np.clip(periodic_blur(rgb[..., channel], 1.6), 0.0, 1.0)
+    return make_rgba(np.ones_like(field), rgb)
+
+
+def scud(n: int = SIZE) -> Image.Image:
+    """Stratus fractus / pannus: soft wind-stretched low shreds with feathered edges."""
+    rng = np.random.default_rng(2115)
+    base = norm01(warp(band_noise(n, 1.0, 4.0, 1.45, rng, stretch_x=3.0, stretch_y=0.78),
+                       rng, 20.0, 1.0, 2.6))
+    shred = norm01(warp(band_noise(n, 2.5, 9.0, 1.5, rng, stretch_x=2.8, stretch_y=0.8),
+                        rng, 9.0, 1.5, 4.5))
+    field = periodic_blur(norm01(0.64 * base + 0.36 * shred), 1.2)
+    raw = smoothstep(0.50, 0.69, field)
+    alpha = periodic_blur(raw, 2.6)
+    alpha = np.clip(alpha * (0.72 + 0.28 * smoothstep(0.45, 0.82, field)), 0.0, 1.0)
+    density = np.clip(smoothstep(0.38, 0.95, field), 0.0, 1.0)
+    rgb = shaded_rgb(density, dict(base=0.77, thick_dark=0.10, relief=0.13,
+                                   relief_radius=22.0, relief_scale=75.0, mottle=0.04,
+                                   broad_stretch=1.8, edge_lift=0.04, min_bright=0.55),
+                     np.random.default_rng(3006))
+    for channel in range(3):
+        rgb[..., channel] = np.clip(periodic_blur(rgb[..., channel], 1.5), 0.0, 1.0)
+    return make_rgba(alpha, rgb)
+
+
 CLOUDS = {
     "clouds_stratus.png": stratocumulus,
     "clouds_clear.png": clear_sky_clouds,
     "clouds_medium.png": altostratus,
-    "clouds_heavy.png": lambda: nimbostratus(base=0.83),
+    "clouds_heavy.png": nimbostratus,
     "clouds_blizzard.png": blizzard_deck,
     "clouds_scud.png": scud,
 }
@@ -371,28 +365,9 @@ def main() -> None:
               f"mean={alpha.mean():.2f}, rgbVis={rgb[vis].mean():.3f}, "
               f"mask={mask_path.stat().st_size} B)")
         if preview_dir is not None:
-            arr = np.asarray(image).astype(np.float32) / 255.0
-            h, w, _ = arr.shape
-            ys, xs = np.mgrid[0:512, 0:512].astype(np.float64)
-
-            def layer(tile_frac, rot, drift=0.0):
-                wx = xs / 512.0 * tile_frac + drift
-                wy = ys / 512.0 * tile_frac + drift * 0.4
-                ca, sa = np.cos(rot), np.sin(rot)
-                u = wx * ca - wy * sa
-                v = wx * sa + wy * ca
-                return sample_periodic(arr, u * w, v * h)
-
-            layers = [(-0.32, 0.0, 0.78), (-0.45, 0.86, 0.62), (-0.70, 1.97, 0.50)]
-            out = np.zeros((512, 512, 3), np.float32) + np.array([0.03, 0.04, 0.06], np.float32)
-            for frac, rot, strength in layers:
-                tex = layer(frac, rot)
-                a = tex[..., 3] * strength
-                tint = np.array([0.30, 0.33, 0.40], np.float32)
-                col = tex[..., :3] * tint
-                out = out * (1 - a[..., None]) + col * a[..., None]
-            Image.fromarray((np.clip(out, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)).save(
-                preview_dir / f"composite_{filename}")
+            bg = Image.new("RGBA", image.size, (80, 120, 180, 255))
+            composite = Image.alpha_composite(bg, image).resize((512, 512), Image.LANCZOS)
+            composite.convert("RGB").save(preview_dir / f"preview_{filename}")
 
 
 if __name__ == "__main__":
