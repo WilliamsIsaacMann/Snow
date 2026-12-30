@@ -725,7 +725,7 @@ is 3D with depth".
   `THREE_D`, parses `2D`), `core/CloudVolume` (3D deck slab = 5 slices across 16 blocks,
   scud = 4 slices across 8 blocks; slice spacing = thickness/count; bell-shaped
   `sin(pi*t)` per-slice weights normalized by `weightNorm` with total optical depth
-  1.45 deck / 1.25 scud; per-slice vertical shade 0.82..1.0). Every cloud compositing layer
+  1.45 deck / 1.25 scud; per-slice vertical shade 0.82..1.0 in round 23, upgraded to 0.80..1.0 with a cool underside tint in round 24). Every cloud compositing layer
   (`236/216/200` blocks main deck, `184/170` scud) is now a true vertical cloud slab instead
   of a single flat plane: slices overlap in altitude with soft top/bottom fade, slight
   per-layer shading and depth/parallax. 2D mode is the same renderer with one slice
@@ -778,6 +778,73 @@ is 3D with depth".
   `2D` and persists across restarts; `/snowweather` unchanged; check `latest.log` for
   `cloudMode=THREE_D cloudGeometry=3D_VOLUMETRIC_SLAB`, `static cloud dome uploaded once`,
   no `snow:clouds shader/dome unavailable` warning and no `Mixin apply failed`.
+
+### Round 24: realistic Alaska cloud morphology + wind-sheared rounded volumetric clouds (2026-12-30)
+
+User report after round 23 shipped: "its great! But the clouds still feel fake, make them more
+realistic and feel like real clouds in alaska".
+
+- **Root cause of the remaining "fake" look:** round-23 sheets were large smooth blurred
+  blobs (few huge low-frequency billows), and the 3D shader sampled the identical 2D
+  texture at every slice, so a cloud was effectively a soft 2D silhouette extruded
+  vertically with only a linear brightness ramp. At Minecraft's world scale those giant
+  smooth forms read as soft painted blobs rather than layered, billowing clouds.
+- **Multi-scale Alaska cloud morphology (`tools/make_cloud_textures.py`):** all six cloud
+  sheets and their white-RGB mask twins were regenerated (1024x1024, tileable). Each sheet
+  now combines large wind-elongated coverage banks with widely Gaussian-blurred and
+  domain-warped soft billows at FOUR scales (5x4, 11x8, 23x17 and 46x34 cells), warped
+  fine fBM detail and a broad wind-stretched lenticular wave field (weights: 0.40 cover,
+  0.18/0.14/0.12/0.04 billows, 0.075/0.025/0.005 fBM, 0.035 waves for the broken decks).
+  No cellular grid survives the blur/warp, and no hard blocky cells or speckle scatter are
+  reintroduced, but the extra medium/small billows give puffy three-dimensional detail at
+  in-game scale. Shared field seed 3301: `clouds_stratus.png` is broken stratocumulus
+  (alpha>0.1 coverage 49%) and `clouds_clear.png` is the higher-threshold core of the SAME
+  field plus a large-scale coverage gate (smoothstep on the coverage bank, so isolated
+  fair-weather specks are removed) at 23% coverage - coherent fair-weather cumulus banks on
+  the same positions that grow during clear<->snow transitions. `clouds_medium.png` is a
+  layered wavy altocumulus/altostratus veil (wave 0.36 + billows + fine detail),
+  `clouds_heavy.png` a thick textured nimbostratus deck (darker, stronger billows),
+  `clouds_blizzard.png` a dark wind-stretched storm deck (stretch 1.8, strongest waves) and
+  `clouds_scud.png` sparse ragged low pannus shreds (29% coverage).
+- **Photographic baked lighting (`shaded_rgb`):** three blurred-density height levels
+  (radii ~11 / 4.8 / 2.0 px) are lit with upper-left Lambert terms (46 / 85 / 130 slopes,
+  mixed 0.44/0.35/0.21), plus thick-core darkening, broad and fine mottling, low-weight
+  grain, bright rim lift on thin cloud edges and a cool blue-grey shadow tint (shadows pull
+  red down, blue slightly up) - bright billowing ridges, soft cool bases, no flat grey blobs.
+- **Volumetric 3D cloud shader upgrades (`snow:clouds`):** `clouds.fsh` now (1) shears 3D
+  slices downwind by `SliceShearBlocks` (12 blocks for the main deck, 7 for scud, applied as
+  `(t-0.5)` along `WindDirX/Z` - upper slices shift downwind so the cloud leans and shows
+  real parallax instead of stacking identical silhouettes); (2) rounds the 3D silhouette by
+  raising the alpha threshold on outer slices (`0.04 + 0.16*|2t-1|` through a smoothstep to
+  0.92), so top/bottom slices shed faint wisps while the center stays full and the cloud
+  bulges like a billowing volume; (3) adds a cool underside tint to the vertical volume
+  lighting (`mix(0.80,1.0,t)` shade and `mix(vec3(0.78,0.83,0.91), vec3(1), t)` tint). 2D
+  mode (`sliceCount=1`) skips shear, rounding and tint so it remains the exact flat textured
+  sheet. New `clouds.json` uniforms `SliceShearBlocks`, `WindDirX`, `WindDirZ` (normal alpha
+  blend retained; legacy CPU fallback retained). `CloudVolume` adds
+  `DECK/SCUD_SLICE_SHEAR_BLOCKS`, `SLICE_EDGE_CENTER_THRESHOLD` /
+  `SLICE_EDGE_OUTER_THRESHOLD_DELTA`, `sliceShearBlocks(...)`, `sliceEdgeThreshold(t)` and
+  updates `sliceShade` to 0.80..1.0 - mirrored in the GLSL constants and unit-tested.
+- **Logs:** renderer activation line now adds `sliceShearDeck=12.0 sliceShearScud=7.0`
+  (0.0 in 2D) and `roundedVolumeEdges=true coolUndersideTint=true` alongside the existing
+  `cloudMode=... cloudGeometry=... sliceCountDeck=5 sliceCountScud=4 ...`; toggle/config/
+  dome logs unchanged.
+- **CI / jar:** round 24 green on run **52728171567** (`BUILD SUCCESSFUL`, 86 JUnit tests
+  incl. `CloudVolumeTest` 8 with new shear/rounded-edge tests). Jar sha256
+  `830dc3439c8d31adcbfb3837df81a1b3d1dc1b84bc4f2ec46f332327b05374b8` (9,609,727 B) verified
+  to contain all 12 regenerated cloud PNGs, the updated `clouds.{json,vsh,fsh}` and new
+  `CloudVolume` methods; `javap` confirms `SliceShearBlocks`, `WindDirX`, `WindDirZ` uniform
+  sets, shear constants 12/7, edge threshold 0.04/0.16, shade 0.80..1.0; refmap still maps
+  `renderClouds` -> `m_253054_`. Installed in Prism `1.20.1 forge`; previous
+  `efb8fc94...` backed up as `snow-jar-backups/snow-1.20.1-forge-1.0.0-efb8fc94.jar`.
+  PENDING USER RETEST: clouds should read as detailed, layered Alaska-style clouds (puffy
+  lobed stratocumulus/cumulus banks, dramatic textured overcast, no giant smooth blobs and
+  no blocky/scattered cells); default 3D shows wind-sheared, rounded volume edges with cool
+  blue-grey undersides; Video Settings `Snow clouds` 2D toggle still flat/persisted; clouds
+  still drift in clear weather; `/snowweather` and snow/moon/galaxy/fog unchanged. Check
+  `latest.log` for `sliceShearDeck=12.0 sliceShearScud=7.0 roundedVolumeEdges=true
+  coolUndersideTint=true`, `cloudMode=THREE_D`, `static cloud dome uploaded once`, no
+  `snow:clouds shader/dome unavailable` and no `Mixin apply failed`.
 
 ## Logging (mandatory convention)
 
