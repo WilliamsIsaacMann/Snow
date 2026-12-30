@@ -60,7 +60,8 @@ public class CloudVolumeTest {
             float weight = CloudVolume.sliceWeight(t) * norm;
             sum += weight;
             if (i <= count / 2) {
-                assertTrue(weight > prev, "weights rise toward the middle of the slab");
+                // Even slice counts have two equal middle slices (t and 1-t) at the peak.
+                assertTrue(weight >= prev, "weights rise toward the middle of the slab");
             } else {
                 assertTrue(weight < prev, "weights fall toward the top of the slab");
             }
