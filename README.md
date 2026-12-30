@@ -669,6 +669,41 @@ and cloud renders too."
   `skyDome=12x24` (sky), `elevationBands=10 segments=28 cachedLayerRotations=true` (clouds),
   and `staticVbo=true drawCalls=32 perFrameSphereMeshBuilds=0` (volume fog).
 
+### Round 22: remove sideways snow (vertical columns only), additive sun/moon shader, 2D cloud planes with depth (2026-12-30)
+
+User report: "1. Remove the sideways snow, only vertical snow layers 2. the moon is weird, like
+there is balck background behin the moon, make sure its just the moon and in the gallazy sky
+3. make sure clouds are 2D and have depth".
+
+- **Sideways snow removed - vertical snow columns only:** the slanted/overhead
+  `SnowCanopyRenderer` (plus the now-unused `CanopySlant`/`CanopyDrift` helpers and their
+  tests) is deleted and no longer called from `LevelRendererWeatherMixin`. Snow is rendered
+  only by the vanilla vertical snow-column renderer (`LevelRenderer.renderSnowAndRain`),
+  keeping the dense/blizzard/extra snow sheets, 1.0x-1.2x virtual speed, blizzard flow
+  coherence, per-vertex fog fade lookup and full-bright pure-white flakes. This removes the
+  tilted sheet surface behind the sky line for good.
+- **Moon (and sun) black square fixed:** root cause was `ShaderInstance.apply()` applying the
+  shader JSON's `"blend"` block on every draw. Vanilla `position_tex.json` declares normal
+  alpha blending, so it overwrote our additive GL blend and rendered the opaque black
+  background of the RGB `moon_phases.png` / `sun.png` textures as a black square around the
+  moon. Added `snow:celestial` (`assets/snow/shaders/core/celestial.{json,vsh,fsh}`), a
+  `position_tex` equivalent whose JSON explicitly declares additive blending
+  (`srcrgb=srcalpha, dstrgb=one, srcalpha=one, dstalpha=zero`); registered in `SnowShaders`
+  and used for both sun and moon billboards. Also gave `snow:starfield` an explicit additive
+  `"blend"` block (previously missing -> its default state disabled blending, letting the
+  opaque starmap background overwrite the sky dome). The moon now draws as just the moon (and
+  its soft vanilla glow) floating in the additive Milky Way sky.
+- **Clouds are 2D sheets with depth:** every cloud compositing layer is a flat 2D cloud plane
+  projected by ray-plane UVs, now at its own altitude: main deck layers at 236 / 216 / 200
+  blocks (`altitudeOffsetBlocks` 36 / 16 / 0) and low scud layers at 184 / 170 blocks
+  (`SCUD_BASE_HEIGHT` 170 + 14 / 0). Higher/farther sheets are drawn first with lower alpha;
+  lower/nearer sheets are denser, giving real multi-altitude depth and parallax while each
+  layer stays a 2D plane. UV projection, wind-aligned layers, crossfades and horizon haze
+  are unchanged. Logs add `cloudGeometry=2D_PLANAR_SHEETS multiAltitudeDepth=true
+  deckAltitudes=[236.0, 216.0, 200.0] scudAltitudes=[184.0, 170.0]` and the sky log adds
+  `celestialShader=ADDITIVE_NO_BLACK_BOX`; client weather logs now say
+  `overheadCanopy=false verticalSnowOnly=true`.
+
 ## Logging (mandatory convention)
 
 Logging is how this project is debugged - the agent cannot run the game, so the log is the

@@ -323,7 +323,7 @@ public final class ClientSnowWeather {
             transitionDurationNanos = 0L;
             LOGGER.info("[snow] client weather synced immediately: {} ({}), speed={}x, density={}, "
                             + "flowCoherence={}, fogHarshness={}, snowfall={}, fairWeather={}, "
-                            + "overheadCanopy=true",
+                            + "overheadCanopy=false verticalSnowOnly=true",
                     next.displayName(), next.name(), destination.speed(), destination.density(),
                     destination.coherence(), destination.fogHarshness(), destination.snowfall(),
                     destination.fairWeather());
@@ -335,7 +335,7 @@ public final class ClientSnowWeather {
             LOGGER.info("[snow] client weather transitioning -> {} ({}), ticks={}, from(speed={}x, "
                             + "density={}, flowCoherence={}, fogHarshness={}, snowfall={}, fairWeather={}) "
                             + "to(speed={}x, density={}, flowCoherence={}, fogHarshness={}, snowfall={}, "
-                            + "fairWeather={}), overheadCanopy=true",
+                            + "fairWeather={}), overheadCanopy=false verticalSnowOnly=true",
                     next.displayName(), next.name(), transitionTicks, current.speed(), current.density(),
                     current.coherence(), current.fogHarshness(), current.snowfall(), current.fairWeather(),
                     destination.speed(), destination.density(), destination.coherence(),

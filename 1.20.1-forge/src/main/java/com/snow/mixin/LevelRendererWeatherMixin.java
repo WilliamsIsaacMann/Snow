@@ -5,7 +5,6 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
 import com.snow.client.ClientSnowWeather;
-import com.snow.client.SnowCanopyRenderer;
 import com.snow.core.CoherencePhase;
 import com.snow.core.WeatherFog;
 import com.snow.worldgen.SnowWeather;
@@ -28,8 +27,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * ({@code LevelRenderer.renderSnowAndRain}):
  *
  * <ul>
- *   <li>{@link SnowWeather.Kind#SNOW}: original vanilla snow columns at 1.0x, plus the overhead
- *       snow-sheet canopy when inside a Snow world.</li>
+ *   <li>{@link SnowWeather.Kind#SNOW}: original vanilla vertical snow columns at 1.0x when
+ *       inside a Snow world.</li>
  *   <li>{@link SnowWeather.Kind#MEDIUM_SNOW}: vanilla snow texture with the integrated virtual
  *       clock advancing at the interpolated speed, 1.05x.</li>
  *   <li>{@link SnowWeather.Kind#HEAVY_SNOW}: 3x dense sheet ({@code snow_dense.png}) at 1.1x.</li>
@@ -39,9 +38,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *       (downward with the same sideways drift). The blend is phase-continuous
  *       ({@link CoherencePhase}) - the coefficient is adjusted by the coherence integral over
  *       virtual ticks, never multiplied directly by the absolute tick count - so transitioning
- *       into or out of blizzard never causes a super-fast UV slide before settling. The
- *       overhead planar canopy keeps independent per-layer full-circle random drift directions
- *       even in blizzard.</li>
+ *       into or out of blizzard never causes a super-fast UV slide before settling.</li>
  * </ul>
  *
  * <p>Transitions are continuous because {@link ClientSnowWeather} interpolates speed, flake
@@ -53,27 +50,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Existing flakes stay fully opaque and aligned throughout, while newly added flakes fade in
  * like a vanilla weather-strength transition; settled states use a single opaque sheet.</p>
  *
- * <p>No weather particles are emitted by the server; all snow is drawn with snow sheets. After
- * each snow-sheet pass, {@link SnowCanopyRenderer} draws a layered world-block snow volume:
- * world-aligned horizontal planar sheets at every block layer {@code blockY + 0.5} in a
- * vertical band from 8 blocks below the player's block to 14 blocks above (layers at and below
- * eye level included; only layers within 0.6 blocks of the eye are omitted), spanning the whole
- * rendered area radius derived from render distance and alpha-fading only in the outermost 20%
- * near the horizon. UVs map directly to world X/Z blocks so every layer carries the real square
- * vanilla snow-sheet texture with planar world-grid mapping; per-layer hashed phase, speed
- * and full-circle random drift direction mimic vanilla's per-column random snowfall drift so
- * the overhead volume never slides as one same-direction sheet. Every layer is opaque white
- * flakes (not a faint transparent haze). The same active sheet, overlay pass opacity, virtual
- * clock and lightmap apply, and the whole volume is skipped when the player cannot see the
- * sky so it never snows through roofs. Fog covers the snow: every canopy vertex alpha is faded
- * by {@code WeatherFog.snowflakeVisibility} for its distance and the current fog harshness, so
- * flakes dissolve into the dense white fog at distance. Vanilla weather columns get the same
- * per-vertex fog fade through optional redirects on their {@code vertex}/{@code color} calls
- * (and a full-bright lightmap redirect on {@code uv2} so columns are pure white), so columns
- * fade to transparent into the fog at distance while looking strong pure white up close.
- * Normal worlds never enter this path at all (they receive no Snow weather sync and keep
- * untouched vanilla code); a Snow world stays managed for all four types, including plain snow
- * which keeps its original speed, texture and no-accumulation rule while gaining the volume.</p>
+ * <p>No weather particles are emitted by the server; all snow is drawn with snow sheets.
+ * Round 22 removed the sideway/slanted overhead snow-sheet canopy entirely: only the vanilla
+ * <b>vertical</b> snow columns are rendered (with the dense/blizzard snow sheets, virtual
+ * speed, flow coherence, per-vertex fog fade and full-bright white flakes described above).
+ * That removes the diagonal sheet surface that produced the visible line in the sky while
+ * keeping vertical falling snow as the single snow layer system. Vanilla weather columns get
+ * the same per-vertex fog fade through optional redirects on their {@code vertex}/{@code color}
+ * calls (and a full-bright lightmap redirect on {@code uv2} so columns are pure white), so
+ * columns fade to transparent into the fog at distance while looking strong pure white up
+ * close. Normal worlds never enter this path at all (they receive no Snow weather sync and
+ * keep untouched vanilla code); a Snow world stays managed for all four types, including plain
+ * snow which keeps its original speed, texture and no-accumulation rule while keeping the
+ * vertical snow columns.</p>
  *
  * <p>Because extra render passes need to call the vanilla method with different textures and
  * opacities, this mixin cancels the original call and invokes the shadowed vanilla renderer
@@ -239,18 +228,6 @@ public abstract class LevelRendererWeatherMixin {
             this.snow$snowflakeFogFade = false;
             this.snow$snowflakeFade = null;
             this.snow$passDepth--;
-        }
-
-        // Overhead snow-sheet canopy: same active sheet, overlay opacity and virtual clock as
-        // this pass, so transitions add extra flake layers over the opaque sky base together
-        // with the columns. Each canopy layer keeps its own vanilla-style drift direction.
-        try {
-            ResourceLocation sheet = texture != null ? texture : ClientSnowWeather.VANILLA_SNOW_TEXTURE;
-            double virtualTimeTicks = (double) this.ticks + (double) partialTicks;
-            SnowCanopyRenderer.render(lightTexture, sheet, alpha, fogHarshness, virtualTimeTicks,
-                    camX, camY, camZ);
-        } catch (Throwable failure) {
-            snow$logError("[snow] canopy hook failed - columns remain", failure);
         }
     }
 

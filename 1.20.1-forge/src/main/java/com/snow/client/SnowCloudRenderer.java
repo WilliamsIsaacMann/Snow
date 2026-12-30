@@ -116,9 +116,14 @@ public final class SnowCloudRenderer {
     private static final ResourceLocation CLOUDS_SCUD_MASK =
             new ResourceLocation(Constants.MODID, "textures/environment/clouds_scud_mask.png");
 
-    /** Cloud deck altitudes in world blocks (above the terrain and trees). */
+    /**
+     * Cloud deck altitudes in world blocks (above the terrain and trees). Each compositing
+     * layer offsets its own altitude inside the deck (see {@link CloudLayer#altitudeOffsetBlocks}),
+     * so every cloud is a flat 2D sheet on its own altitude plane; stacking the 2D sheets at
+     * different heights gives the cloud deck real depth/parallax instead of one flat wall.
+     */
     private static final float CLOUD_BASE_HEIGHT = 200.0f;
-    private static final float SCUD_BASE_HEIGHT = 186.0f;
+    private static final float SCUD_BASE_HEIGHT = 170.0f;
     /** Shared wind direction (radians in the X/Z plane); texture U runs along the wind. */
     private static final float WIND_ANGLE_RADIANS = 0.60f;
     private static final float WIND_COS = (float) Math.cos(WIND_ANGLE_RADIANS);
@@ -172,7 +177,12 @@ public final class SnowCloudRenderer {
     /**
      * One compositing layer of a cloud deck: a world tile size in blocks, a rotation of the
      * planar world projection around the shared wind heading (radians), the layer alpha scale,
-     * a drift-speed multiplier, and fixed UV offsets that decorrelate the overlapping copies.
+     * a drift-speed multiplier, fixed UV offsets that decorrelate the overlapping copies, and
+     * the altitude offset of this 2D cloud plane above the deck base altitude (blocks). Using
+     * a different altitude for each layer makes every cloud sheet a true flat 2D plane at its
+     * own height, giving the overlapping sheets real depth and parallax (higher sheets are
+     * farther when looking up, lower sheets nearer; flying up/down shifts them relative to
+     * each other) instead of all layers sitting on one flat image.
      */
     private static final class CloudLayer {
         final float tileBlocks;
@@ -181,18 +191,20 @@ public final class SnowCloudRenderer {
         final float driftScale;
         final float offsetU;
         final float offsetV;
+        final float altitudeOffsetBlocks;
         /** Trigonometric rotation constants computed once at class initialization. */
         final double cosRotation;
         final double sinRotation;
 
         CloudLayer(float tileBlocks, float rotationRadians, float alphaScale, float driftScale,
-                   float offsetU, float offsetV) {
+                   float offsetU, float offsetV, float altitudeOffsetBlocks) {
             this.tileBlocks = tileBlocks;
             this.rotationRadians = rotationRadians;
             this.alphaScale = alphaScale;
             this.driftScale = driftScale;
             this.offsetU = offsetU;
             this.offsetV = offsetV;
+            this.altitudeOffsetBlocks = altitudeOffsetBlocks;
             this.cosRotation = Math.cos((double) rotationRadians);
             this.sinRotation = Math.sin((double) rotationRadians);
         }
@@ -220,6 +232,14 @@ public final class SnowCloudRenderer {
         float offsetV() {
             return offsetV;
         }
+
+        float altitudeOffsetBlocks() {
+            return altitudeOffsetBlocks;
+        }
+
+        float altitudeAbove(float baseAltitude) {
+            return baseAltitude + altitudeOffsetBlocks;
+        }
     }
 
     /**
@@ -229,14 +249,15 @@ public final class SnowCloudRenderer {
      * layered cloud streets instead of crosshatching at unrelated angles.
      */
     private static final CloudLayer[] DECK_LAYERS = {
-            new CloudLayer(3180.0f, -WIND_ANGLE_RADIANS + 0.10f, 0.58f, 1.16f, 0.37f, 0.61f),
-            new CloudLayer(1860.0f, -WIND_ANGLE_RADIANS - 0.06f, 0.72f, 0.82f, 0.13f, 0.79f),
-            new CloudLayer(1080.0f, -WIND_ANGLE_RADIANS + 0.02f, 0.86f, 1.00f, 0.52f, 0.23f),
+            // High/far thin veil (236 blocks), middle (216 blocks), near/lower thick sheet (200).
+            new CloudLayer(3180.0f, -WIND_ANGLE_RADIANS + 0.10f, 0.58f, 1.16f, 0.37f, 0.61f, 36.0f),
+            new CloudLayer(1860.0f, -WIND_ANGLE_RADIANS - 0.06f, 0.72f, 0.82f, 0.13f, 0.79f, 16.0f),
+            new CloudLayer(1080.0f, -WIND_ANGLE_RADIANS + 0.02f, 0.86f, 1.00f, 0.52f, 0.23f, 0.0f),
     };
-    /** Two low, ragged, wind-stretched layers for stratus fractus / pannus scud. */
+    /** Two low, ragged, wind-stretched 2D planes for stratus fractus / pannus scud (184/170). */
     private static final CloudLayer[] SCUD_LAYERS = {
-            new CloudLayer(1310.0f, -WIND_ANGLE_RADIANS + 0.08f, 0.55f, 1.06f, 0.29f, 0.47f),
-            new CloudLayer(720.0f, -WIND_ANGLE_RADIANS - 0.04f, 0.66f, 1.22f, 0.71f, 0.18f),
+            new CloudLayer(1310.0f, -WIND_ANGLE_RADIANS + 0.08f, 0.55f, 1.06f, 0.29f, 0.47f, 14.0f),
+            new CloudLayer(720.0f, -WIND_ANGLE_RADIANS - 0.04f, 0.66f, 1.22f, 0.71f, 0.18f, 0.0f),
     };
 
     /** Phase-continuous wind travel accumulators (render thread only). */
@@ -462,7 +483,11 @@ public final class SnowCloudRenderer {
         }
         float[] profile = hazePass ? PROFILE_HAZE : PROFILE_NORMAL;
         float layerRadius = domeRadius * radiusFraction;
-        float relativeY = Math.max(24.0f, altitude - (float) camY);
+        // This layer is a flat 2D cloud plane at its own altitude. The planar UV projection
+        // uses the layer's altitude (depth/parallax between stacked sheets) while the
+        // directional mesh still covers the sky down to the horizon.
+        float layerAltitude = layer.altitudeAbove(altitude);
+        float relativeY = Math.max(24.0f, layerAltitude - (float) camY);
         double driftBlocks = travelBlocks * (double) layer.driftScale();
         double driftX = driftBlocks * (double) WIND_COS;
         double driftZ = driftBlocks * (double) WIND_SIN;
@@ -571,7 +596,9 @@ public final class SnowCloudRenderer {
                         + "rotationsDeg=[{}, {}, {}] hazeFadeDegrees={} horizonHazeCoverage=true "
                         + "cloudsAlwaysPresent=true driftPhaseContinuous=true "
                         + "elevationBands={} segments={} cachedLayerRotations=true "
-                        + "precomputedVertexTable=true "
+                        + "precomputedVertexTable=true cloudGeometry=2D_PLANAR_SHEETS "
+                        + "multiAltitudeDepth=true deckAltitudes=[{}, {}, {}] "
+                        + "scudAltitudes=[{}, {}] "
                         + "driftBlocksPerTick={} scudDriftBlocksPerTick={} "
                         + "cloudTint=({}, {}, {}) horizon=({}, {}, {}) replacesVanillaClouds=true",
                 regime, kind, harshness, snowfall, fairWeather, sheet,
@@ -584,6 +611,11 @@ public final class SnowCloudRenderer {
                 Math.toDegrees(DECK_LAYERS[2].rotationRadians()),
                 Math.toDegrees((double) AtmosphereSky.CLOUD_HAZE_END_ELEVATION),
                 ELEVATION_COUNT - 1, SEGMENTS,
+                DECK_LAYERS[0].altitudeAbove(CLOUD_BASE_HEIGHT),
+                DECK_LAYERS[1].altitudeAbove(CLOUD_BASE_HEIGHT),
+                DECK_LAYERS[2].altitudeAbove(CLOUD_BASE_HEIGHT),
+                SCUD_LAYERS[0].altitudeAbove(SCUD_BASE_HEIGHT),
+                SCUD_LAYERS[1].altitudeAbove(SCUD_BASE_HEIGHT),
                 BASE_DRIFT_BLOCKS_PER_TICK + STORM_DRIFT_BLOCKS_PER_TICK * h,
                 SCUD_DRIFT_BLOCKS_PER_TICK + SCUD_STORM_DRIFT_BLOCKS_PER_TICK * h,
                 colors.cloudTint().r(), colors.cloudTint().g(), colors.cloudTint().b(),

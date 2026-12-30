@@ -106,6 +106,7 @@ public final class SnowSkyRenderer {
     private static VertexBuffer starBuffer;
     private static boolean starBufferFailed;
     private static boolean shaderMissingLogged;
+    private static boolean celestialMissingLogged;
 
     private static boolean activationLogged;
     private static boolean lastLoggedManaged;
@@ -382,10 +383,20 @@ public final class SnowSkyRenderer {
 
     /** Camera-facing sun and moon billboards at the real celestial directions. */
     private static void drawSunAndMoon(ClientLevel level, AtmosphereSky.SkyColors colors) {
-        RenderSystem.setShader(GameRenderer::getPositionTexShader);
+        ShaderInstance celestial = SnowShaders.celestial();
+        if (celestial == null) {
+            if (!celestialMissingLogged) {
+                celestialMissingLogged = true;
+                LOGGER.warn("[snow] snow:celestial shader unavailable - sun/moon skipped this frame");
+            }
+            return;
+        }
+        // Dedicated additive sun/moon shader: its JSON declares SRC_ALPHA/ONE blending, which
+        // ShaderInstance.apply() enforces on every draw. Vanilla position_tex declares normal
+        // alpha blending in its JSON, so using it here replaced our additive GL state on apply
+        // and showed the opaque black square behind the RGB moon/sun textures.
+        RenderSystem.setShader(() -> celestial);
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        // Additive blend for the sun/moon discs (same as vanilla sky): always enabled here
-        // because the star pass may have been skipped (day/twilight leaves blend disabled).
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA,
                 GlStateManager.DestFactor.ONE, GlStateManager.SourceFactor.ONE,
@@ -489,7 +500,8 @@ public final class SnowSkyRenderer {
                         + "overcast={} daylight={} sunY={} moonY={} "
                         + "starMap=NASA_Deep_Star_Maps_2020_2048x1024 savedStaticTexture=true "
                         + "starRenderMode=STATIC_GPU_BUFFER+GPU_EXTINCTION_SHADER "
-                        + "perFrameStarMeshBuilds=0 skyDome={}x{} observerLatitudeDeg={} "
+                        + "perFrameStarMeshBuilds=0 celestialShader=ADDITIVE_NO_BLACK_BOX "
+                        + "skyDome={}x{} observerLatitudeDeg={} "
                         + "siderealRotationsPerDay={}",
                 regime, kind,
                 colors.horizon().r(), colors.horizon().g(), colors.horizon().b(),

@@ -1,4 +1,11 @@
 {
+    "blend": {
+        "func": "add",
+        "srcrgb": "srcalpha",
+        "dstrgb": "one",
+        "srcalpha": "one",
+        "dstalpha": "zero"
+    },
     "vertex": "snow:starfield",
     "fragment": "snow:starfield",
     "attributes": [
