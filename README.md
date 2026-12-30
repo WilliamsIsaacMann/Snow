@@ -704,6 +704,81 @@ there is balck background behin the moon, make sure its just the moon and in the
   `celestialShader=ADDITIVE_NO_BLACK_BOX`; client weather logs now say
   `overheadCanopy=false verticalSnowOnly=true`.
 
+### Round 23: smooth realistic cloud sheets, default 3D volumetric clouds, Video Settings 3D/2D toggle (2026-12-30)
+
+User report: "the clouds are also too blcky, they should be smooth, and they are too scattered
+right now, make sure we use real cloud lookings and from there we implement" plus "i dont want
+2d, make a configuration in video settings or somewhere so we can turn it to 3d or 2d, default
+is 3D with depth".
+
+- **Smooth realistic cloud morphology:** `tools/make_cloud_textures.py` was rewritten and all
+  `clouds_*.png` + `*_mask.png` regenerated (1024x1024, tileable). The old cellular Worley
+  clumps were replaced by large wind-elongated domain-warped cloud banks combined with
+  heavily Gaussian-blurred low-frequency soft billows (no hard cellular grid, no ragged
+  speckles), wide smoothstep thresholds and a final periodic blur for soft anti-aliased
+  edges. Fair-weather clouds (`clouds_clear.png`) are the dense cores of the SAME stratus field
+  after an extra wide periodic blur (radius 22) that dissolves isolated small puffs, so clear
+  weather has large coherent clouds (23% coverage) instead of scatter; plain snow stratus is
+  49% coverage; medium/heavy/blizzard are smooth altostratus / nimbostratus / wind-streaked
+  storm decks (no golf-ball cells); scud is soft wind-stretched shreds.
+- **Default cloud mode is 3D with real depth:** new pure `core/CloudRenderMode` (default
+  `THREE_D`, parses `2D`), `core/CloudVolume` (3D deck slab = 5 slices across 16 blocks,
+  scud = 4 slices across 8 blocks; slice spacing = thickness/count; bell-shaped
+  `sin(pi*t)` per-slice weights normalized by `weightNorm` with total optical depth
+  1.45 deck / 1.25 scud; per-slice vertical shade 0.82..1.0). Every cloud compositing layer
+  (`236/216/200` blocks main deck, `184/170` scud) is now a true vertical cloud slab instead
+  of a single flat plane: slices overlap in altitude with soft top/bottom fade, slight
+  per-layer shading and depth/parallax. 2D mode is the same renderer with one slice
+  (`sliceCount=1`, spacing 0, weightNorm 1) at the layer's own altitude - the old flat
+  multi-altitude 2D planes.
+- **Per-fragment GPU cloud shader (`snow:clouds`):** registered in `SnowShaders` as
+  `assets/snow/shaders/core/clouds.{json,vsh,fsh}`. A static camera-centered unit-direction
+  dome VBO (18 elevation rows x 40 segments, built once, `DefaultVertexFormat.POSITION`) is
+  drawn through `VertexBuffer.drawWithShader(poseStack.last().pose(), projectionMatrix,
+  shader)`. The vertex shader scales the unit direction by the `DomeRadius` uniform; the
+  fragment shader normalizes the interpolated ray per pixel, intersects it with every slice
+  plane of the layer's slab, computes world-anchored rotated planar UVs and samples the cloud
+  sheet per slice, composites front-to-back with the bell alpha profile and vertical shading,
+  and applies the exact horizon haze fade (`1 - smoothstep(0, 0.42, asin(dir.y))`) for normal
+  and haze passes. No coarse polygon UV projection and zero per-frame vertex generation, so
+  cloud edges are mathematically smooth at every screen resolution. `clouds.json` declares
+  normal alpha blend (`srcalpha`, `1-srcalpha`) because `ShaderInstance.apply()` enforces JSON
+  blend on every draw (same gotcha as round 22). The old CPU flat-plane path is kept only as
+  an automatic fallback if the shader or dome VBO fails to load.
+- **Video Settings toggle + config:** `client/SnowVideoSettings` subscribes to
+  `ScreenEvent.Init.Post` and adds a `SnowButton` labeled `Snow clouds: 3D` (cycles
+  `3D <-> 2D`) beside vanilla Done on `VideoSettingsScreen` (`x = width/2 + 100 + 8`,
+  `y = height - 27`, width <= 136). `client/SnowClientConfig` owns
+  `config/snow-client.json` (`cloudMode`: "3D" default / "2D", plus existing `resetMenuWorld`
+  and `menuWorldSource` keys, preserving unknown keys); `MenuWorldController` now reads its
+  menu-world keys through it. Clicking saves immediately and `SnowCloudRenderer` picks up the
+  mode next frame. Older configs get `"cloudMode": "3D"` added on first load.
+- **Logs:** client config `[snow] client config loaded ... (cloudMode=THREE_D)` /
+  `created client config` / `client config upgraded with cloudMode=...`; toggle
+  `[snow] Video Settings cloud toggle added ... initialMode=... defaultMode=3D` and
+  `[snow] cloud render mode set to ... and saved to ...`; renderer activation
+  `cloudMode=THREE_D cloudGeometry=3D_VOLUMETRIC_SLAB shaderPath=true staticDomeVbo=true
+  perFrameVertexBuilds=0 elevationBands=18 segments=40 sliceCountDeck=5 sliceCountScud=4
+  deckThicknessBlocks=16.0 scudThicknessBlocks=8.0 sliceSpacingDeck=3.2 ... deckWeightNorm=...
+  scudWeightNorm=...`; 2D mode logs `cloudGeometry=2D_PLANAR_SHEETS` with
+  `sliceCountDeck=1 sliceCountScud=1 deckThicknessBlocks=0.0`; shader unavailable logs a
+  one-time WARN and `2D_PLANAR_SHEETS_LEGACY_FALLBACK`. Static dome upload logs
+  `[snow] static cloud dome uploaded once: vertices=2880 (18 elevation rows x 40 segments)
+  mode=STATIC_GPU_BUFFER perFrameCloudMeshBuilds=0`.
+- **CI / jar:** round 23 green on run **52666771130** (84 tests incl. new `CloudVolumeTest` 6
+  tests; `BUILD SUCCESSFUL`). Jar sha256
+  `efb8fc942a860708eea110f18092984d656d5e8955f04e4bb40cb02598df97fa` (6,438,928 B) installed
+  in Prism `1.20.1 forge`; previous `1f8cda45...` backed up as
+  `snow-jar-backups/snow-1.20.1-forge-1.0.0-1f8cda45.jar`. Jar verified to contain all 12
+  cloud PNGs, `clouds.{json,vsh,fsh}`, `SnowClientConfig`, `SnowVideoSettings`,
+  `CloudRenderMode`, `CloudVolume`; bytecode confirms `snow:clouds` registration and all
+  uniform names; refmap still maps `renderClouds` -> `m_253054_`. PENDING USER RETEST:
+  clouds should look smooth and coherent (no blocky cells/scatter); default 3D shows
+  volumetric clouds with depth; Video Settings has `Snow clouds: 3D` button that switches to
+  `2D` and persists across restarts; `/snowweather` unchanged; check `latest.log` for
+  `cloudMode=THREE_D cloudGeometry=3D_VOLUMETRIC_SLAB`, `static cloud dome uploaded once`,
+  no `snow:clouds shader/dome unavailable` warning and no `Mixin apply failed`.
+
 ## Logging (mandatory convention)
 
 Logging is how this project is debugged - the agent cannot run the game, so the log is the
