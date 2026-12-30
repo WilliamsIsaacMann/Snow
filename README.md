@@ -868,6 +868,69 @@ realistic and feel like real clouds in alaska".
   coolUndersideTint=true`, `cloudMode=THREE_D`, `static cloud dome uploaded once`, no
   `snow:clouds shader/dome unavailable` and no `Mixin apply failed`.
 
+### Round 25 - large non-patterny Alaska clouds + thick warped 3D volumes
+
+User feedback after round 24: *"it does not feel 3D, also clouds too small and too patterny"*.
+Round 25 replaces the small multi-scale pebbles with huge coherent cloud masses and makes the
+3D volume far deeper and visibly shaped at every altitude:
+
+- **Large cloud masses, no small repeated cells (`tools/make_cloud_textures.py`):** the old
+  23x17 / 46x34 / 45x33 cellular billows and 30..80 frequency grain are deleted. Cloud
+  structure now comes only from broad wind-stretched FFT fBM coverage banks, three LARGE
+  blurred/domain-warped rounded billow scales (3x2, 6x4, 10x7 cells) and broad lenticular
+  waves. Shared seed 3401: `clouds_clear.png` is giant isolated cumulus banks (alpha>0.1
+  coverage 23%, mean 0.17) and `clouds_stratus.png` the same field opened into giant broken
+  banks (coverage 50%, mean 0.44); `clouds_scud.png` is large low shreds (coverage 24%).
+  `clouds_medium.png` / `clouds_heavy.png` / `clouds_blizzard.png` are full rolling decks
+  with broad billows (no pebble grid) and VARIABLE alpha (medium 0.46..0.97, heavy
+  0.52..0.985, blizzard 0.58..0.995; mean 0.78 / 0.73 / 0.81) so the volume shader can carve
+  real rounded lobes. Baked lighting (`shaded_rgb`) still uses three blurred density height
+  levels but weighted to the large body (radii 18-24 / 6.5-8.0 / 3.0-3.4 px, slopes
+  46-62 / 78-100 / 114-138, mixed 0.58/0.30/0.12) for strong sunlit white tops versus
+  shaded cool blue-grey undersides. All 12 cloud PNG + mask files regenerated.
+- **Much bigger in-world scale and real multi-altitude depth (`SnowCloudRenderer`):** the
+  three deck layers now sit 82 / 40 / 0 blocks above base 200 (centres **282, 240 and 200**
+  blocks, non-overlapping 34-block slabs) with distinct tile scales **3400 / 2200 / 1400**
+  blocks (was 3180/1860/1080), distinct rotations (-WIND+0.22 / -WIND-0.17 / -WIND+0.04),
+  distinct UV offsets, alpha scales **0.50 / 0.68 / 0.90** and drift scales 1.20 / 0.86 /
+  1.00. High clouds are a thinner far veil, low clouds are nearer and heavier - overlapping
+  cloud masses visibly live at different depths and shift with parallax when moving. Scud
+  base 166 (layers at 180 and 166 blocks, tiles 1300/800, 12-block slabs). No small texture
+  pattern repeats across the largest 3400-block tile (dome radius max 3072).
+- **Thicker, warped, visibly shaped 3D volumes (`CloudVolume` + `clouds.fsh`):** deck slabs
+  are now **34 blocks thick with 8 slices** (was 16/5), scud **12 blocks / 5 slices** (was
+  8/4). Slice weights use a broad square-root bell `sqrt(sin(pi*t))` (weight scales 1.55 /
+  1.45) so outer slices carry real silhouette mass instead of hairline fringes. New uniform
+  `SliceWarpBlocks` (34 deck / 14 scud) slides upper slices sideways perpendicular to the
+  wind in addition to the 28/12-block downwind shear, so every altitude samples different
+  cloud structure (lumpy evolving sides, not an extruded cutout). Outer-slice edge alpha
+  carving is much stronger: threshold `0.06 + 0.42*|2t-1|` (outer 0.48) through smoothstep to
+  0.92, which trims variable-density overcast into rounded billowing pockets. Vertical
+  volume shade is `mix(0.78, 1.0, t)` with cool underside tint `mix(vec3(0.82, 0.88, 0.97),
+  vec3(1.0), t)`. 2D mode (`count == 1`) skips shear, warp, rounding and tint and remains
+  the exact flat multi-altitude sheet; legacy CPU fallback and normal alpha blend in
+  `clouds.json` are unchanged.
+- **Tests / CI:** `CloudVolumeTest` now checks the broad sqrt bell (outer slice mass), the
+  new thickness/slice counts and `sliceWarpBlocks` (zero in 2D); `CloudShaderSyncTest`
+  guards the new GLSL constants, sqrt weight expression, cross-wind warp code and the
+  `SliceWarpBlocks` uniform in `clouds.json`. Green run **52757791246** (`BUILD SUCCESSFUL`,
+  all JUnit suites green; first run 52756506423 failed only on an even-slice symmetry
+  assertion in the updated test, fixed in `d3eefe9`). Jar sha256
+  `76d464a13601a868469db91966ed03ece26ed460ee63bd218b7870636f674609` (8,029,120 B) verified:
+  all 12 new cloud PNGs/masks, updated `clouds.{json,vsh,fsh}` with `SliceWarpBlocks`
+  default 34.0, `CloudVolume` bytecode calling `Math.sqrt` and new `sliceWarpBlocks` method,
+  renderer setting `SliceWarpBlocks`, refmap `renderClouds -> m_253054_` intact. Installed in
+  Prism `1.20.1 forge`; previous round-24 jar `830dc343...` backed up as
+  `snow-jar-backups/snow-1.20.1-forge-1.0.0-830dc343.jar`.
+  PENDING USER RETEST: clouds should look much larger, smoother and non-patterny (few giant
+  Alaska-style cumulus/stratus banks, broad rolling overcast rather than pebbles), and default
+  3D should read as thick billowing layers at visibly different heights with strong shaded
+  bases and bright tops; Video Settings `Snow clouds: 2D` toggle still flat/persisted, clouds
+  still drift in clear weather, moon/galaxy/fog/snow/weather unchanged. Check `latest.log`
+  for `sliceCountDeck=8 sliceCountScud=5 sliceShearDeck=28.0 sliceWarpDeck=34.0
+  roundedVolumeEdges=true deckThicknessBlocks=34.0`, `deckAltitudes=[282.0, 240.0, 200.0]`,
+  `cloudMode=THREE_D`, no `snow:clouds shader/dome unavailable`, no `Mixin apply failed`.
+
 ## Logging (mandatory convention)
 
 Logging is how this project is debugged - the agent cannot run the game, so the log is the
