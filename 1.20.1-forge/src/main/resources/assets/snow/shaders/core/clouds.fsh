@@ -16,6 +16,7 @@ uniform vec3 HorizonColor;
 uniform float LayerAlpha;
 uniform float HazePass;
 uniform float SliceShearBlocks;
+uniform float SliceWarpBlocks;
 uniform float WindDirX;
 uniform float WindDirZ;
 
@@ -28,8 +29,8 @@ const float HAZE_END = 0.42;
 const float MAX_RAY_DISTANCE = 6000.0;
 // Mirrors CloudVolume.SLICE_EDGE_* constants: outer 3D slices shed faint fringes so the
 // volume bulges in the middle (rounded billowing silhouette), never a hard vertical wall.
-const float EDGE_THRESHOLD_CENTER = 0.04;
-const float EDGE_THRESHOLD_OUTER_DELTA = 0.16;
+const float EDGE_THRESHOLD_CENTER = 0.06;
+const float EDGE_THRESHOLD_OUTER_DELTA = 0.42;
 const float EDGE_ALPHA_UPPER = 0.92;
 
 void main() {
@@ -56,14 +57,15 @@ void main() {
         discard;
     }
 
-    // In 3D mode each compositing layer is a slab of 'count' slices; in 2D mode count = 1
-    // and SliceSpacing = 0, giving the previous flat plane. For a camera below the slab,
-    // lowest slices are nearest; from above, highest slices are nearest (front-to-back).
+    // In 3D mode each compositing layer is a thick slab of 'count' slices (34 blocks / 8 slices
+    // for the main deck, 12 blocks / 5 slices for scud); in 2D mode count = 1 and
+    // SliceSpacing = 0, giving the previous flat plane. For a camera below the slab, lowest
+    // slices are nearest; from above, highest slices are nearest (front-to-back).
     bool fromAbove = CamPos.y > LayerAltitude;
     float accumA = 0.0;
     vec3 accumRGB = vec3(0.0);
 
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 10; i++) {
         if (i >= count) {
             break;
         }
@@ -85,12 +87,16 @@ void main() {
         float distanceForUv = min(rayDistance, MAX_RAY_DISTANCE);
         float worldX = CamPos.x + dir.x * distanceForUv;
         float worldZ = CamPos.z + dir.z * distanceForUv;
-        // Wind shear in 3D: upper slices are pushed downwind, so the cloud profile leans and
-        // gains parallax instead of being an identical 2D silhouette extruded vertically.
+        // Real 3D volume shape: upper slices lean downwind AND slide across the wind, so each
+        // altitude samples visibly different cloud structure instead of stacking the same
+        // silhouette. Both terms vanish in 2D (count == 1).
         if (count > 1) {
             float shear = (t - 0.5) * SliceShearBlocks;
             worldX += WindDirX * shear;
             worldZ += WindDirZ * shear;
+            float crossWarp = (t - 0.5) * SliceWarpBlocks;
+            worldX += -WindDirZ * crossWarp;
+            worldZ += WindDirX * crossWarp;
         }
         float u = (worldX * RotCos - worldZ * RotSin) / TileBlocks + UvOffsetU;
         float v = (worldX * RotSin + worldZ * RotCos) / TileBlocks + UvOffsetV;
@@ -99,9 +105,9 @@ void main() {
         if (tex.a <= 0.001) {
             continue;
         }
-        // Rounded 3D volume edges: outer slices require denser texels, so thin wisps vanish
-        // toward the slab top/bottom and the cloud silhouette billows in its middle. In 2D
-        // mode (count == 1) the texture alpha is used unchanged.
+        // Rounded 3D volume edges: outer slices require denser texels, carving the variable
+        // overcast alpha and soft fringes into rounded billowing lobes. In 2D mode (count == 1)
+        // the texture alpha is used unchanged.
         float volumeAlpha = tex.a;
         if (count > 1) {
             float edgeThreshold = EDGE_THRESHOLD_CENTER
@@ -109,9 +115,10 @@ void main() {
             volumeAlpha = smoothstep(edgeThreshold, EDGE_ALPHA_UPPER, tex.a);
         }
 
-        // Bell-shaped vertical opacity profile: soft slab edges, dense puffy cloud core.
-        // For count == 1, t = 0.5 and WeightNorm == 1 so this is exactly the flat sheet alpha.
-        float sliceWeight = sin(PI * t) * WeightNorm;
+        // Broad square-root bell vertical opacity profile (CloudVolume.sliceWeight): soft slab
+        // edges with real silhouette mass in the outer slices and a dense cloud core. For
+        // count == 1, t = 0.5 and WeightNorm == 1 so this is exactly the flat sheet alpha.
+        float sliceWeight = sqrt(max(sin(PI * t), 0.0)) * WeightNorm;
         float alpha = clamp(volumeAlpha * LayerAlpha * sliceWeight * profile, 0.0, 1.0);
         if (alpha <= 0.0005) {
             continue;
@@ -122,14 +129,14 @@ void main() {
             // Aerial-perspective haze pass: the mask texture's coverage in horizon color.
             sliceColor = HorizonColor;
         } else {
-            // Vertical volume lighting: lower slices slightly shaded with a cool blue-grey
-            // underside tint, upper slices bright white. Disabled for a single 2D slice so its
-            // color matches the flat pass exactly.
+            // Vertical volume lighting: lower slices shaded with a cool blue-grey underside
+            // tint, upper slices bright white. Disabled for a single 2D slice so its color
+            // matches the flat pass exactly.
             float shade = 1.0;
             vec3 sliceTint = vec3(1.0);
             if (count > 1) {
-                shade = mix(0.80, 1.0, t);
-                sliceTint = mix(vec3(0.78, 0.83, 0.91), vec3(1.0), t);
+                shade = mix(0.78, 1.0, t);
+                sliceTint = mix(vec3(0.82, 0.88, 0.97), vec3(1.0), t);
             }
             sliceColor = tex.rgb * CloudColor * sliceTint * shade;
         }

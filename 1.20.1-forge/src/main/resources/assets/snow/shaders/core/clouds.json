@@ -33,6 +33,7 @@
         { "name": "LayerAlpha", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "HazePass", "type": "float", "count": 1, "values": [ 0.0 ] },
         { "name": "SliceShearBlocks", "type": "float", "count": 1, "values": [ 12.0 ] },
+        { "name": "SliceWarpBlocks", "type": "float", "count": 1, "values": [ 34.0 ] },
         { "name": "WindDirX", "type": "float", "count": 1, "values": [ 0.825 ] },
         { "name": "WindDirZ", "type": "float", "count": 1, "values": [ 0.565 ] }
     ]

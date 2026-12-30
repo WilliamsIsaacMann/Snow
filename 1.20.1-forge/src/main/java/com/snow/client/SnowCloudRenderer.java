@@ -55,12 +55,13 @@ import java.util.List;
  * <p><b>Cloud mode (default 3D with depth, selectable in Video Settings):</b> {@link
  * com.snow.client.SnowVideoSettings} adds a <em>Snow clouds: 3D / 2D</em> button to vanilla
  * Video Settings, persisted in {@code config/snow-client.json} ({@code cloudMode}) and read
- * through {@link SnowClientConfig}. In <b>3D mode</b> every compositing layer is a thin
- * vertical volume slab ({@link CloudVolume}: 5 slices across 16 blocks for the main deck,
- * 4 slices across 8 blocks for scud); the registered {@code snow:clouds} fragment shader
+ * through {@link SnowClientConfig}. In <b>3D mode</b> every compositing layer is a thick
+ * vertical volume slab ({@link CloudVolume}: 8 slices across 34 blocks for the main deck,
+ * 5 slices across 12 blocks for scud); the registered {@code snow:clouds} fragment shader
  * intersects each pixel's view ray with all stacked slice planes, applies a bell-shaped
- * vertical opacity profile and per-slice shading (bottom slightly shaded, top bright white)
- * and composites them into one soft puffy 3D cloud volume per pixel. In <b>2D mode</b> the
+ * broad vertical opacity profile, wind shear plus cross-wind slice warp, rounded edge alpha
+ * carving and per-slice shading (bottom slightly shaded, top bright white), compositing them
+ * into one billowing 3D cloud volume per pixel. In <b>2D mode</b> the
  * same shader uses one slice at the layer's own altitude and reproduces the previous flat
  * multi-altitude 2D cloud planes. Both modes share the smooth sheets, drift and weather
  * crossfades. While clouds are held in the sky they keep real vertical depth and parallax
@@ -126,7 +127,7 @@ public final class SnowCloudRenderer {
 
     /** Cloud deck altitudes in world blocks (above terrain and trees). */
     private static final float CLOUD_BASE_HEIGHT = 200.0f;
-    private static final float SCUD_BASE_HEIGHT = 170.0f;
+    private static final float SCUD_BASE_HEIGHT = 166.0f;
     /** Shared wind direction (radians in the X/Z plane); texture U runs along the wind. */
     private static final float WIND_ANGLE_RADIANS = 0.60f;
     private static final float WIND_COS = (float) Math.cos(WIND_ANGLE_RADIANS);
@@ -246,13 +247,13 @@ public final class SnowCloudRenderer {
     }
 
     private static final CloudLayer[] DECK_LAYERS = {
-            new CloudLayer(3180.0f, -WIND_ANGLE_RADIANS + 0.10f, 0.58f, 1.16f, 0.37f, 0.61f, 36.0f),
-            new CloudLayer(1860.0f, -WIND_ANGLE_RADIANS - 0.06f, 0.72f, 0.82f, 0.13f, 0.79f, 16.0f),
-            new CloudLayer(1080.0f, -WIND_ANGLE_RADIANS + 0.02f, 0.86f, 1.00f, 0.52f, 0.23f, 0.0f),
+            new CloudLayer(3400.0f, -WIND_ANGLE_RADIANS + 0.22f, 0.50f, 1.20f, 0.71f, 0.19f, 82.0f),
+            new CloudLayer(2200.0f, -WIND_ANGLE_RADIANS - 0.17f, 0.68f, 0.86f, 0.27f, 0.53f, 40.0f),
+            new CloudLayer(1400.0f, -WIND_ANGLE_RADIANS + 0.04f, 0.90f, 1.00f, 0.58f, 0.79f, 0.0f),
     };
     private static final CloudLayer[] SCUD_LAYERS = {
-            new CloudLayer(1310.0f, -WIND_ANGLE_RADIANS + 0.08f, 0.55f, 1.06f, 0.29f, 0.47f, 14.0f),
-            new CloudLayer(720.0f, -WIND_ANGLE_RADIANS - 0.04f, 0.66f, 1.22f, 0.71f, 0.18f, 0.0f),
+            new CloudLayer(1300.0f, -WIND_ANGLE_RADIANS + 0.14f, 0.55f, 1.06f, 0.29f, 0.47f, 14.0f),
+            new CloudLayer(800.0f, -WIND_ANGLE_RADIANS - 0.08f, 0.66f, 1.22f, 0.71f, 0.18f, 0.0f),
     };
 
     private static final CloudDrift DECK_DRIFT = new CloudDrift();
@@ -543,6 +544,8 @@ public final class SnowCloudRenderer {
         setFloatUniform(shader, "HazePass", hazeFlag);
         setFloatUniform(shader, "SliceShearBlocks",
                 CloudVolume.sliceShearBlocks(mode, deck.scud()));
+        setFloatUniform(shader, "SliceWarpBlocks",
+                CloudVolume.sliceWarpBlocks(mode, deck.scud()));
         setFloatUniform(shader, "WindDirX", WIND_COS);
         setFloatUniform(shader, "WindDirZ", WIND_SIN);
 
@@ -742,8 +745,8 @@ public final class SnowCloudRenderer {
                         + "cloudMode={} cloudGeometry={} shaderPath={} staticDomeVbo={} "
                         + "perFrameVertexBuilds={} elevationBands={} segments={} "
                         + "cachedLayerRotations=true sliceCountDeck={} sliceCountScud={} "
-                        + "sliceShearDeck={} sliceShearScud={} roundedVolumeEdges=true "
-                        + "coolUndersideTint=true "
+                        + "sliceShearDeck={} sliceShearScud={} sliceWarpDeck={} sliceWarpScud={} "
+                        + "roundedVolumeEdges=true coolUndersideTint=true "
                         + "deckThicknessBlocks={} scudThicknessBlocks={} sliceSpacingDeck={} "
                         + "sliceSpacingScud={} deckWeightNorm={} scudWeightNorm={} "
                         + "multiAltitudeDepth=true deckAltitudes=[{}, {}, {}] "
@@ -762,6 +765,8 @@ public final class SnowCloudRenderer {
                 elevationBands, segments, deckSlices, scudSlices,
                 CloudVolume.sliceShearBlocks(mode, false),
                 CloudVolume.sliceShearBlocks(mode, true),
+                CloudVolume.sliceWarpBlocks(mode, false),
+                CloudVolume.sliceWarpBlocks(mode, true),
                 CloudVolume.thicknessBlocks(mode, false), CloudVolume.thicknessBlocks(mode, true),
                 deckSpacing, scudSpacing, deckNorm, scudNorm,
                 DECK_LAYERS[0].altitudeAbove(CLOUD_BASE_HEIGHT),

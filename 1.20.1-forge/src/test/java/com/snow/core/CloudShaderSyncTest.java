@@ -16,9 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Minecraft compiles {@code assets/snow/shaders/core/clouds.fsh} only at runtime and CI has
  * no GL context, so this test reads the shipped shader/JSON resources directly and asserts the
  * GLSL literals and uniform declarations still match {@link CloudVolume} and the renderer's
- * interface. Round 24 introduced the rounded-slice edge thresholds and cool underside shade in
- * both places; this test keeps those constants in sync before a shader regression can reach
- * the game.</p>
+ * interface. Round 25 thickens the slabs, broadens the slice weights and adds cross-wind
+ * slice warp plus stronger rounded-slice thresholds and cool underside shade; this test keeps
+ * every one of those constants and the new uniform in sync before a shader regression can
+ * reach the game.</p>
  */
 public class CloudShaderSyncTest {
     private static String resource(String path) {
@@ -33,22 +34,22 @@ public class CloudShaderSyncTest {
     @Test
     void fragmentShaderRoundedEdgeAndShadeConstantsMatchCloudVolume() {
         String fsh = resource("/assets/snow/shaders/core/clouds.fsh");
-        assertEquals(0.04f, CloudVolume.SLICE_EDGE_CENTER_THRESHOLD, 1e-6f);
-        assertEquals(0.16f, CloudVolume.SLICE_EDGE_OUTER_THRESHOLD_DELTA, 1e-6f);
-        assertEquals(0.80f, CloudVolume.SLICE_SHADE_BOTTOM, 1e-6f);
+        assertEquals(0.06f, CloudVolume.SLICE_EDGE_CENTER_THRESHOLD, 1e-6f);
+        assertEquals(0.42f, CloudVolume.SLICE_EDGE_OUTER_THRESHOLD_DELTA, 1e-6f);
+        assertEquals(0.78f, CloudVolume.SLICE_SHADE_BOTTOM, 1e-6f);
         assertEquals(1.00f, CloudVolume.SLICE_SHADE_TOP, 1e-6f);
-        assertTrue(fsh.contains("EDGE_THRESHOLD_CENTER = 0.04;"),
+        assertTrue(fsh.contains("EDGE_THRESHOLD_CENTER = 0.06;"),
                 "GLSL EDGE_THRESHOLD_CENTER must match CloudVolume.SLICE_EDGE_CENTER_THRESHOLD");
-        assertTrue(fsh.contains("EDGE_THRESHOLD_OUTER_DELTA = 0.16;"),
+        assertTrue(fsh.contains("EDGE_THRESHOLD_OUTER_DELTA = 0.42;"),
                 "GLSL EDGE_THRESHOLD_OUTER_DELTA must match "
                         + "CloudVolume.SLICE_EDGE_OUTER_THRESHOLD_DELTA");
         assertTrue(fsh.contains("EDGE_ALPHA_UPPER = 0.92;"),
                 "GLSL rounded-edge upper alpha ramp must stay 0.92");
         assertTrue(fsh.contains("smoothstep(edgeThreshold, EDGE_ALPHA_UPPER, tex.a)"),
                 "outer 3D slices must round alpha with the shared edge threshold ramp");
-        assertTrue(fsh.contains("mix(0.80, 1.0, t)") || fsh.contains("mix(0.8, 1.0, t)"),
+        assertTrue(fsh.contains("mix(0.78, 1.0, t)"),
                 "GLSL bottom-slice shade must match CloudVolume.SLICE_SHADE_BOTTOM/TOP");
-        assertTrue(fsh.contains("vec3(0.78, 0.83, 0.91)"),
+        assertTrue(fsh.contains("vec3(0.82, 0.88, 0.97)"),
                 "GLSL cool underside tint must be present for 3D cloud volumes");
     }
 
@@ -61,7 +62,7 @@ public class CloudShaderSyncTest {
                 "CamPos", "LayerAltitude", "SliceSpacing", "SliceCount",
                 "WeightNorm", "TileBlocks", "RotCos", "RotSin", "UvOffsetU", "UvOffsetV",
                 "CloudColor", "HorizonColor", "LayerAlpha", "HazePass", "SliceShearBlocks",
-                "WindDirX", "WindDirZ"
+                "SliceWarpBlocks", "WindDirX", "WindDirZ"
         };
         for (String uniform : floatUniforms) {
             String type = uniform.equals("CamPos") || uniform.equals("CloudColor")
@@ -85,5 +86,9 @@ public class CloudShaderSyncTest {
                 "3D-only volumetric shading must stay gated off in 2D (single-slice) mode");
         assertTrue(fsh.contains("if (count > 1) {\n            float shear ="),
                 "wind shear must be gated to 3D volume slices");
+        assertTrue(fsh.contains("float crossWarp = (t - 0.5) * SliceWarpBlocks;"),
+                "cross-wind slice warp must evolve the volume shape in 3D");
+        assertTrue(fsh.contains("sqrt(max(sin(PI * t), 0.0)) * WeightNorm"),
+                "GLSL slice weight must match CloudVolume.sliceWeight (sqrt(sin(pi*t)))");
     }
 }

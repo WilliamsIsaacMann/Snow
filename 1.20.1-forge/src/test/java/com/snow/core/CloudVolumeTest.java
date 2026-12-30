@@ -57,7 +57,7 @@ public class CloudVolumeTest {
         float prev = -1.0f;
         for (int i = 0; i < count; i++) {
             float t = ((float) i + 0.5f) / (float) count;
-            float weight = (float) Math.sin(Math.PI * t) * norm;
+            float weight = CloudVolume.sliceWeight(t) * norm;
             sum += weight;
             if (i <= count / 2) {
                 assertTrue(weight > prev, "weights rise toward the middle of the slab");
@@ -67,10 +67,12 @@ public class CloudVolumeTest {
             prev = weight;
         }
         assertEquals(CloudVolume.DECK_WEIGHT_SCALE, sum, 1e-4f);
-        // Bell profile: bottom and top weights are much smaller than the central weight.
-        float bottom = (float) Math.sin(Math.PI * 0.5f / count) * norm;
-        float middle = (float) Math.sin(Math.PI * 0.5f) * norm;
-        assertTrue(bottom < 0.6f * middle);
+        // Broad square-root bell: bottom/top slices still carry real silhouette mass while
+        // staying clearly lighter than the central slice.
+        float bottom = CloudVolume.sliceWeight(0.5f / count) * norm;
+        float middle = CloudVolume.sliceWeight(0.5f) * norm;
+        assertTrue(bottom > 0.4f * middle, "outer slices must keep visible volume mass");
+        assertTrue(bottom < 0.6f * middle, "outer slices stay lighter than the core");
     }
 
     @Test
@@ -127,5 +129,16 @@ public class CloudVolumeTest {
         // Outer threshold must stay well below the alpha upper ramp (0.92) used by the shader.
         assertTrue(CloudVolume.sliceEdgeThreshold(0.0f) < 0.5f);
         assertTrue(CloudVolume.sliceEdgeThreshold(0.25f) > CloudVolume.sliceEdgeThreshold(0.4f));
+    }
+
+    @Test
+    void crossWindSliceWarpEvolvesVolumeOnlyInThreeD() {
+        float deckWarp = CloudVolume.sliceWarpBlocks(CloudRenderMode.THREE_D, false);
+        float scudWarp = CloudVolume.sliceWarpBlocks(CloudRenderMode.THREE_D, true);
+        assertEquals(CloudVolume.DECK_SLICE_WARP_BLOCKS, deckWarp, 1e-6f);
+        assertEquals(CloudVolume.SCUD_SLICE_WARP_BLOCKS, scudWarp, 1e-6f);
+        assertTrue(deckWarp > scudWarp && scudWarp > 0.0f);
+        assertEquals(0.0f, CloudVolume.sliceWarpBlocks(CloudRenderMode.TWO_D, false));
+        assertEquals(0.0f, CloudVolume.sliceWarpBlocks(CloudRenderMode.TWO_D, true));
     }
 }
