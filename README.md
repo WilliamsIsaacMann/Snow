@@ -924,17 +924,22 @@ Round 25 replaces the small multi-scale pebbles with huge coherent cloud masses 
   shade 0.78, layers 282/240/200 + scud 180/166, tiles 3400/2200/1400) to sanity-check
   layered depth/coverage before commit; like Round 24, CI has no GL context, so the final 3D
   look is confirmed by the user's in-game retest.
-- **Tests / CI:** `CloudVolumeTest` now checks the broad sqrt bell (outer slice mass), the
-  new thickness/slice counts and `sliceWarpBlocks` (zero in 2D); `CloudShaderSyncTest`
-  guards the new GLSL constants, sqrt weight expression, cross-wind warp code and the
-  `SliceWarpBlocks` uniform in `clouds.json`. Green run **52757791246** (`BUILD SUCCESSFUL`,
-  all JUnit suites green; first run 52756506423 failed only on an even-slice symmetry
-  assertion in the updated test, fixed in `d3eefe9`). Jar sha256
-  `76d464a13601a868469db91966ed03ece26ed460ee63bd218b7870636f674609` (8,029,120 B) verified:
-  all 12 new cloud PNGs/masks, updated `clouds.{json,vsh,fsh}` with `SliceWarpBlocks`
+- **Tests / CI:** code commits `7c51b4c` + `d3eefe9`; code run **52757791246** green (all
+  JUnit suites incl. updated `CloudVolumeTest` broad sqrt bell / cross-wind warp and
+  `CloudShaderSyncTest` constants/sqrt/warp/`SliceWarpBlocks` uniform; first run 52756506423
+  failed only on an even-slice middle-slice symmetry assertion, fixed in `d3eefe9`). Docs
+  runs **52759693796** (`b1b5310`) and **52869154120** (`c1a0d37`, current HEAD with reference
+  basis + reachable dome-radius docs) also green. Built jar size 8,029,120 B; code-run jar
+  (d3eefe9) sha256 `76d464a13601a868469db91966ed03ece26ed460ee63bd218b7870636f674609`,
+  final HEAD jar (c1a0d37, same bytecode except Javadoc line-number shifts in the 3
+  SnowCloudRenderer classes + manifest) sha256
+  `e33329c7e0a23bbe4679f474beb7a3888ae5ba48459018e3b2a157b3bb931b13`. Verified on the
+  artifact: all 12 new cloud PNGs/masks, `clouds.{json,vsh,fsh}` with `SliceWarpBlocks`
   default 34.0, `CloudVolume` bytecode calling `Math.sqrt` and new `sliceWarpBlocks` method,
-  renderer setting `SliceWarpBlocks`, refmap `renderClouds -> m_253054_` intact. Installed in
-  Prism `1.20.1 forge`; previous round-24 jar `830dc343...` backed up as
+  renderer setting `SliceWarpBlocks`, refmap `renderClouds -> m_253054_` intact. Final jar
+  installed in Prism `1.20.1 forge` (installed hash re-checked `e33329c7...`) and copied to
+  `Snow-jars/snow-build-1.20.1-forge/snow-1.20.1-forge-1.0.0.jar` (+ legacy
+  `Snow/Snow-jars/...`); previous round-24 jar `830dc343...` backed up as
   `snow-jar-backups/snow-1.20.1-forge-1.0.0-830dc343.jar`.
   PENDING USER RETEST: clouds should look much larger, smoother and non-patterny (few giant
   Alaska-style cumulus/stratus banks, broad rolling overcast rather than pebbles), and default
