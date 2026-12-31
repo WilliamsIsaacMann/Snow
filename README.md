@@ -962,6 +962,82 @@ Python previews/statistics; the specific constants (34/14 warp blocks, 0.06/0.42
 thresholds, 34-block slabs, sqrt bell) are our own tuned choices rather than copied values
 from the article.
 
+### Round 26 - continuous sky-wide 3D cloud volume + 10-second render lag profiler (2026-12-31)
+
+User feedback after round 25: *"THe clouds seem to still be 2D despite in 3D, this is because they
+only have one specific height, like it looks like one layer from down below, instead, a better
+design is to actually make the entire sky a cloud, but the cloud is thin, like its there but its
+not that heavy, and other places it is heavy and then its thick with real height increases too.
+Then i noticed an issue with fps, its really laggy for some reason, add lag meters to log and
+figure out what things are taking the most time to process in a frame, like every 10 seconds we
+do a log of each render process to see what items are taking the longest to render to figure out
+teh lag"*.
+
+- **One continuous 3D cloud field (default 3D mode):** the round-25 fixed-height slabs
+  (3 deck layers at 282/240/200 blocks, 8 slices each + 2 scud layers, normal + mask passes)
+  are gone. The whole sky between `CloudVolume.DECK_MIN_ALTITUDE` **158** and
+  `DECK_MAX_ALTITUDE` **298** blocks is one continuous raymarched cloud volume per active deck
+  (`clouds.fsh`, 18 samples, one draw call, horizon haze merged into the same fragment pass).
+  Each sample reads the cloud sheet's alpha and baked luminance and computes a local `shape`
+  (`smoothstep(0.12, 0.88, alpha) * (0.55 + 0.45 * relief)`): low-alpha/dim locations remain
+  thin, light, short cloud near the middle altitude (23.8 blocks thick near 198.6..222.4),
+  while dense bright cloud cores grow thick towers **23.8..135.8 blocks thick**, extending both
+  downward (base drops from 198.6 to 160.8) and upward (top rises from 222.4 to 296.6). A smooth
+  vertical profile (rise 0.14, fall from 0.58), Beer-Lambert extinction 0.06/block, height shear
+  (36 blocks) + cross-wind warp (40 blocks), vertical shading (0.62..1.0, cool underside
+  `(0.80, 0.86, 0.97)` to white top) and the shared atmosphere cloud tint make the mass read as
+  real height variation from below and from the side instead of one flat height. Scud uses its
+  own low continuous volume (132..210, shear 20/warp 22, tile 900) when heavy/blizzard is active;
+  the main deck uses a single 2000-block world tile (larger than the 1884-block reachable dome
+  at 32 chunks, so it never repeats).
+- **2D mode unchanged:** `Volume3D < 0.5` keeps the accepted flat multi-altitude sheets with
+  normal + mask passes, exact flat alpha/color, Video Settings `Snow clouds: 3D / 2D` toggle and
+  persisted `config/snow-client.json` `cloudMode`; legacy CPU fallback and explicit normal alpha
+  blend in `clouds.json` are unchanged.
+- **Performance:** the old 3D path could submit up to ~10 normal+haze draws per frame
+  (3 layers + 2 scud layers × both passes during blizzard/transitions) and up to 48 weighted
+  slice texture samples per pixel (8 slices × 3 layers × 2 passes). Round 26 draws **1 volume
+  per active deck** (settled: 1 draw; blizzard/blizzard transition: 2 draws incl. scud) with
+  **18 samples** and early-outs/discards for non-cloud rays and opaque accumulation; the fog
+  renderer reuses one scale matrix instead of allocating one per shell per frame. The leftover
+  actual in-game bottleneck is measured by the profiler below.
+- **10-second render lag profiler (`com.snow.core.FrameProfile` + `client.FrameProfiler`):**
+  every 10 seconds of rendered frames logs one compact line through slf4j (`latest.log`):
+  `[snow] lag profile: window=10.0s frames=600 avgFps=60.0 frameGapAvg=16.67ms frameGapMax=...
+  | renderLevelAvg=... renderLevelMax=... (x% of gap) | sky=... [dome=... stars=... celestial=...]
+  clouds=... [draw=...] snowWeather=... fogVolume=... other=... | outsideRenderLevel=... |
+  top=<stage>(...) | perFrame: cloudDeckDraws=... cloudDrawCalls=... fogShells=... |
+  cloudMode=THREE_D`. `LevelRendererFogVolumeMixin` starts/ends the frame around
+  `renderLevel`; `SnowSkyRenderer` times sky total and dome/stars/sun+moon; `SnowCloudRenderer`
+  times cloud total and draw calls + per-frame deck/volume/draw counts; `LevelRendererWeatherMixin`
+  times our vertical snow pass; `SnowFogVolumeRenderer` times the 3D fog shells and counts them;
+  `other` is the remainder of `renderLevel`, and `outsideRenderLevel` is frame gap minus
+  `renderLevel` (HUD/swap/GPU wait). Timing hooks use only `System.nanoTime()` and primitive
+  counters; formatting happens once per 10 s window (report format covered by `FrameProfileTest`).
+- **Preview / test evidence:** local Python perspective previews of the shipped constants
+  (`/tmp/snow-r26_fwd_tuneC.png`, `/tmp/snow-r26_up_tuneC.png`; exact 0.12/0.88 shape, 0.55/0.45
+  relief floor, 0.06 extinction, 18 steps, 36/40 shear/warp, deck ranges) show a continuous
+  volume with thin light veils, dense large cloud bodies and overhead height variation; CI has
+  no GL context, so final shader look is confirmed in-game. Code commit `e8d8b7a` + test fix
+  `c89bca2`; CI run **52884256838** green (94 tests; includes updated `CloudVolumeTest` 11
+  tests, `CloudShaderSyncTest` constants/structure/uniform checks and new `FrameProfileTest` 4
+  tests). Built artifact `snow-1.20.1-forge-1.0.0.jar` **8,037,889 B**, sha256
+  `d4cdb42bf8264ee33bcf539aae9e79f4e8f49808395a93bae36f4bec84f78d4b`; verified contents
+  (`FrameProfile`, `FrameProfiler`, updated `clouds.{json,fsh,vsh}`, `CloudVolume` constants,
+  `Volume3D`/`VolumeMinAltitude` uniforms), refmap (`renderLevel -> m_109599_`, weather/cloud/sky
+  mappings intact) and javap (profiler hooks, volume strings, log format). Installed in Prism
+  `1.20.1 forge` with round-25 `e33329c7...` backed up as
+  `snow-jar-backups/snow-1.20.1-forge-1.0.0-e33329c7.jar`; copied to
+  `Snow-jars/snow-build-1.20.1-forge/`.
+  PENDING USER RETEST: 3D clouds should show thin, wispy regions and thick raised cloud towers
+  across the whole sky (not one flat height), 2D toggle still flat; after ~10 s in a Snow world
+  attach the `latest.log` `[snow] lag profile:` lines (and `realistic cloud deck active ...
+  cloudGeometry=3D_CONTINUOUS_VOLUME_FIELD skyWideContinuousVolume=true raymarchSteps=18 ...`)
+  plus a small screenshot. `top=clouds` would point at the cloud shader/deck work,
+  `fogVolume` at the 32 fog shells, `sky`/`snowWeather` at their stages, `other` at vanilla
+  terrain/entities/particles, and high `outsideRenderLevel` at HUD/swap/GPU wait - the profiler
+  report will identify which one to optimize next if lag remains.
+
 ## Logging (mandatory convention)
 
 Logging is how this project is debugged - the agent cannot run the game, so the log is the
