@@ -5,7 +5,11 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Pure tests for the 3D cloud slab geometry/weights and the 3D/2D mode setting. */
+/**
+ * Pure tests for the round-26 continuous 3D cloud volume math and the 3D/2D mode setting:
+ * a sky-wide raymarched field where thin, light cloud stays short near the middle altitude
+ * and heavy cloud cores grow thick with real height variation (base drops, top rises).
+ */
 public class CloudVolumeTest {
     @Test
     void defaultModeIsThreeD() {
@@ -13,6 +17,8 @@ public class CloudVolumeTest {
         assertEquals("3D", CloudRenderMode.DEFAULT.label());
         assertEquals(CloudRenderMode.TWO_D, CloudRenderMode.THREE_D.next());
         assertEquals(CloudRenderMode.THREE_D, CloudRenderMode.TWO_D.next());
+        assertTrue(CloudVolume.isThreeD(CloudRenderMode.THREE_D));
+        assertTrue(!CloudVolume.isThreeD(CloudRenderMode.TWO_D));
     }
 
     @Test
@@ -26,120 +32,158 @@ public class CloudVolumeTest {
     }
 
     @Test
-    void threeDModeStacksSlicesAcrossThickness() {
-        assertEquals(CloudVolume.DECK_SLICES, CloudVolume.slices(CloudRenderMode.THREE_D, false));
-        assertEquals(CloudVolume.SCUD_SLICES, CloudVolume.slices(CloudRenderMode.THREE_D, true));
-        float deckSpacing = CloudVolume.sliceSpacing(CloudRenderMode.THREE_D, false);
-        assertEquals(CloudVolume.DECK_THICKNESS_BLOCKS,
-                deckSpacing * CloudVolume.DECK_SLICES, 1e-4f);
-        float scudSpacing = CloudVolume.sliceSpacing(CloudRenderMode.THREE_D, true);
-        assertEquals(CloudVolume.SCUD_THICKNESS_BLOCKS,
-                scudSpacing * CloudVolume.SCUD_SLICES, 1e-4f);
-        assertTrue(deckSpacing > 0.0f);
+    void continuousVolumeSpansOneSkyWideAltitudeField() {
+        assertEquals(18, CloudVolume.VOLUME_STEPS);
+        assertTrue(CloudVolume.VOLUME_STEPS <= 20,
+                "raymarch step count stays performance-bounded");
+        assertEquals(158.0f, CloudVolume.DECK_MIN_ALTITUDE, 1e-6f);
+        assertEquals(298.0f, CloudVolume.DECK_MAX_ALTITUDE, 1e-6f);
+        assertEquals(132.0f, CloudVolume.SCUD_MIN_ALTITUDE, 1e-6f);
+        assertEquals(210.0f, CloudVolume.SCUD_MAX_ALTITUDE, 1e-6f);
+        assertTrue(CloudVolume.DECK_MAX_ALTITUDE > CloudVolume.DECK_MIN_ALTITUDE);
+        assertTrue(CloudVolume.SCUD_MAX_ALTITUDE > CloudVolume.SCUD_MIN_ALTITUDE);
+        // Deck range is 140 blocks: thin cloud ~24 blocks, heavy cloud ~136 blocks.
+        float deckRange = CloudVolume.DECK_MAX_ALTITUDE - CloudVolume.DECK_MIN_ALTITUDE;
+        assertEquals(140.0f, deckRange, 1e-4f);
+        assertEquals(0.0f, CloudVolume.minAltitude(CloudRenderMode.TWO_D, false), 1e-6f);
+        assertEquals(0.0f, CloudVolume.maxAltitude(CloudRenderMode.TWO_D, true), 1e-6f);
+        assertEquals(CloudVolume.DECK_MIN_ALTITUDE,
+                CloudVolume.minAltitude(CloudRenderMode.THREE_D, false), 1e-6f);
+        assertEquals(CloudVolume.SCUD_MAX_ALTITUDE,
+                CloudVolume.maxAltitude(CloudRenderMode.THREE_D, true), 1e-6f);
+        assertEquals(CloudVolume.DECK_VOLUME_TILE_BLOCKS,
+                CloudVolume.volumeTileBlocks(CloudRenderMode.THREE_D, false), 1e-6f);
+        assertEquals(CloudVolume.SCUD_VOLUME_TILE_BLOCKS,
+                CloudVolume.volumeTileBlocks(CloudRenderMode.THREE_D, true), 1e-6f);
+        assertEquals(0.0f, CloudVolume.volumeTileBlocks(CloudRenderMode.TWO_D, false), 1e-6f);
     }
 
     @Test
-    void twoDModeIsSingleFlatSlice() {
-        for (boolean scud : new boolean[]{false, true}) {
-            assertEquals(1, CloudVolume.slices(CloudRenderMode.TWO_D, scud));
-            assertEquals(0.0f, CloudVolume.thicknessBlocks(CloudRenderMode.TWO_D, scud));
-            assertEquals(0.0f, CloudVolume.sliceSpacing(CloudRenderMode.TWO_D, scud));
-            assertEquals(1.0f, CloudVolume.weightNorm(1, 1.8f), 1e-6f);
-            assertEquals(42.0f, CloudVolume.sliceAltitude(42.0f, 0, 1, 0.0f), 1e-6f);
-        }
+    void shapeGrowsFromThinWispToHeavyCloudCore() {
+        assertEquals(0.0f, CloudVolume.shape(0.0f, 0.0f), 1e-6f);
+        assertEquals(1.0f, CloudVolume.shape(1.0f, 1.0f), 1e-6f);
+        float thin = CloudVolume.shape(0.45f, 0.50f);
+        float thick = CloudVolume.shape(0.85f, 0.85f);
+        assertTrue(thin >= 0.0f && thin < thick && thick <= 1.0f,
+                "denser/brighter cloud texture must produce a larger cloud body");
+        assertEquals(0.0f, CloudVolume.shape(Float.NaN, 0.5f), 1e-6f);
+        assertEquals(0.0f, CloudVolume.shape(0.5f, Float.NaN), 1e-6f);
+        // Alpha alone and luminance relief both contribute monotonically.
+        assertTrue(CloudVolume.shape(0.8f, 0.6f) > CloudVolume.shape(0.5f, 0.6f));
+        assertTrue(CloudVolume.shape(0.8f, 0.9f) > CloudVolume.shape(0.8f, 0.5f));
+        float floor = CloudVolume.SHAPE_RELIEF_FLOOR;
+        float gain = CloudVolume.SHAPE_RELIEF_GAIN;
+        assertEquals(1.0f, floor + gain, 1e-6f,
+                "relief terms must span 0..1 of the alpha-shaped body");
     }
 
     @Test
-    void sliceWeightsAreBellShapedAndSumToScale() {
-        int count = CloudVolume.DECK_SLICES;
-        float norm = CloudVolume.weightNorm(count, CloudVolume.DECK_WEIGHT_SCALE);
-        float sum = 0.0f;
-        float prev = -1.0f;
-        for (int i = 0; i < count; i++) {
-            float t = ((float) i + 0.5f) / (float) count;
-            float weight = CloudVolume.sliceWeight(t) * norm;
-            sum += weight;
-            if (i <= count / 2) {
-                // Even slice counts have two equal middle slices (t and 1-t) at the peak.
-                assertTrue(weight >= prev, "weights rise toward the middle of the slab");
-            } else {
-                assertTrue(weight < prev, "weights fall toward the top of the slab");
-            }
-            prev = weight;
+    void thickCloudsAreMuchTallerAndExtendDownwardAndUpward() {
+        float min = CloudVolume.DECK_MIN_ALTITUDE;
+        float max = CloudVolume.DECK_MAX_ALTITUDE;
+        float thinThickness = CloudVolume.thicknessBlocks(min, max, 0.0f);
+        float thickThickness = CloudVolume.thicknessBlocks(min, max, 1.0f);
+        assertEquals(23.8f, thinThickness, 1e-3f);
+        assertEquals(135.8f, thickThickness, 1e-3f);
+        assertTrue(thickThickness - thinThickness > 100.0f,
+                "heavy cloud cores must gain real vertical height over thin wisps");
+        float thinBase = CloudVolume.baseAltitude(min, max, 0.0f);
+        float thickBase = CloudVolume.baseAltitude(min, max, 1.0f);
+        assertEquals(198.6f, thinBase, 1e-3f);
+        assertEquals(160.8f, thickBase, 1e-3f);
+        assertTrue(thickBase < thinBase, "thick clouds extend downward as well as upward");
+        float thinTop = CloudVolume.topAltitude(min, max, 0.0f);
+        float thickTop = CloudVolume.topAltitude(min, max, 1.0f);
+        assertEquals(222.4f, thinTop, 1e-3f);
+        assertEquals(296.6f, thickTop, 1e-3f);
+        assertTrue(thickTop > thinTop);
+        assertTrue(thickBase >= min && thickTop <= max);
+        // Monotonic across every shape value; never leaks outside the volume range.
+        float previousThickness = -1.0f;
+        float previousBase = Float.MAX_VALUE;
+        for (int i = 0; i <= 10; i++) {
+            float shape = i / 10.0f;
+            float thickness = CloudVolume.thicknessBlocks(min, max, shape);
+            float base = CloudVolume.baseAltitude(min, max, shape);
+            float top = CloudVolume.topAltitude(min, max, shape);
+            assertTrue(thickness >= previousThickness - 1e-5f);
+            assertTrue(base <= previousBase + 1e-5f);
+            assertTrue(base >= min - 1e-4f && top <= max + 1e-4f,
+                    "local cloud body must stay inside the volume altitude span");
+            previousThickness = thickness;
+            previousBase = base;
         }
-        assertEquals(CloudVolume.DECK_WEIGHT_SCALE, sum, 1e-4f);
-        // Broad square-root bell: bottom/top slices still carry real silhouette mass while
-        // staying clearly lighter than the central slice.
-        float bottom = CloudVolume.sliceWeight(0.5f / count) * norm;
-        float middle = CloudVolume.sliceWeight(0.5f) * norm;
-        assertTrue(bottom > 0.4f * middle, "outer slices must keep visible volume mass");
-        assertTrue(bottom < 0.6f * middle, "outer slices stay lighter than the core");
+        // Scud uses the same shape-to-height mapping on its lower range.
+        float scudThin = CloudVolume.thicknessBlocks(CloudVolume.SCUD_MIN_ALTITUDE,
+                CloudVolume.SCUD_MAX_ALTITUDE, 0.0f);
+        float scudThick = CloudVolume.thicknessBlocks(CloudVolume.SCUD_MIN_ALTITUDE,
+                CloudVolume.SCUD_MAX_ALTITUDE, 1.0f);
+        assertEquals(13.26f, scudThin, 1e-2f);
+        assertEquals(75.66f, scudThick, 1e-2f);
+        assertTrue(CloudVolume.topAltitude(CloudVolume.SCUD_MIN_ALTITUDE,
+                CloudVolume.SCUD_MAX_ALTITUDE, 1.0f) <= CloudVolume.SCUD_MAX_ALTITUDE);
     }
 
     @Test
-    void sliceAltitudesAreSymmetricAndInsideSlab() {
-        int count = CloudVolume.DECK_SLICES;
-        float spacing = CloudVolume.sliceSpacing(CloudRenderMode.THREE_D, false);
-        float center = 200.0f;
-        float halfThickness = CloudVolume.DECK_THICKNESS_BLOCKS * 0.5f;
-        float first = CloudVolume.sliceAltitude(center, 0, count, spacing);
-        float last = CloudVolume.sliceAltitude(center, count - 1, count, spacing);
-        // Slice centers sit half a spacing inside the slab's top/bottom edges.
-        assertEquals(center - halfThickness + spacing * 0.5f, first, 1e-4f);
-        assertEquals(center + halfThickness - spacing * 0.5f, last, 1e-4f);
-        for (int i = 0; i < count; i++) {
-            float altitude = CloudVolume.sliceAltitude(center, i, count, spacing);
-            assertEquals(altitude - center,
-                    -(CloudVolume.sliceAltitude(center, count - 1 - i, count, spacing) - center),
-                    1e-4f);
-            assertTrue(altitude > center - halfThickness && altitude < center + halfThickness);
-            if (i > 0) {
-                float previous = CloudVolume.sliceAltitude(center, i - 1, count, spacing);
-                assertEquals(spacing, altitude - previous, 1e-4f);
-            }
-        }
-        assertEquals(CloudVolume.SLICE_SHADE_BOTTOM, CloudVolume.sliceShade(0.0f), 1e-6f);
-        assertEquals(CloudVolume.SLICE_SHADE_TOP, CloudVolume.sliceShade(1.0f), 1e-6f);
+    void verticalProfileIsSoftAtEdgesAndDenseInCore() {
+        assertEquals(0.0f, CloudVolume.verticalProfile(0.0f), 1e-6f);
+        assertEquals(0.0f, CloudVolume.verticalProfile(1.0f), 1e-6f);
+        assertEquals(1.0f, CloudVolume.verticalProfile(0.3f), 1e-6f);
+        assertEquals(1.0f, CloudVolume.verticalProfile(0.5f), 1e-6f);
+        assertTrue(CloudVolume.verticalProfile(0.07f) > 0.0f
+                && CloudVolume.verticalProfile(0.07f) < 1.0f);
+        assertTrue(CloudVolume.verticalProfile(0.80f) > 0.0f
+                && CloudVolume.verticalProfile(0.80f) < 1.0f);
+        assertEquals(0.0f, CloudVolume.verticalProfile(-1.0f), 1e-6f);
+        assertEquals(0.0f, CloudVolume.verticalProfile(2.0f), 1e-6f);
+        assertEquals(0.0f, CloudVolume.verticalProfile(Float.NaN), 1e-6f);
+    }
+
+    @Test
+    void stepAlphaFollowsBeerLambertExtinction() {
+        float unitDepthStep = 1.0f / CloudVolume.EXTINCTION_PER_BLOCK;
+        float full = CloudVolume.stepAlpha(1.0f, 1.0f, 1.0f, unitDepthStep, 1.0f);
+        assertEquals((float) (1.0d - Math.exp(-1.0d)), full, 1e-5f);
+        assertEquals(0.0f, CloudVolume.stepAlpha(0.0f, 1.0f, 1.0f, 40.0f, 1.0f), 1e-6f);
+        assertEquals(0.0f, CloudVolume.stepAlpha(1.0f, 0.0f, 1.0f, 40.0f, 1.0f), 1e-6f);
+        assertEquals(0.0f, CloudVolume.stepAlpha(1.0f, 1.0f, 0.0f, 40.0f, 1.0f), 1e-6f);
+        assertEquals(0.0f, CloudVolume.stepAlpha(1.0f, 1.0f, 1.0f, 40.0f, 0.0f), 1e-6f);
+        float nearStep = CloudVolume.stepAlpha(0.8f, 0.7f, 0.9f, 5.0f, 1.0f);
+        float farStep = CloudVolume.stepAlpha(0.8f, 0.7f, 0.9f, 25.0f, 1.0f);
+        assertTrue(farStep > nearStep, "longer raymarch steps accumulate more opacity");
+        float faded = CloudVolume.stepAlpha(0.8f, 0.7f, 0.9f, 25.0f, 0.5f);
+        assertTrue(faded > 0.0f && faded < farStep,
+                "transition weight scales density instead of popping");
+        assertTrue(full <= 1.0f && CloudVolume.stepAlpha(1.0f, 1.0f, 1.0f, 9999.0f, 1.0f) <= 1.0f);
+    }
+
+    @Test
+    void volumeLightingRunsFromCoolShadedBaseToBrightTop() {
+        assertEquals(CloudVolume.SHADE_BOTTOM, CloudVolume.sliceShade(0.0f), 1e-6f);
+        assertEquals(CloudVolume.SHADE_TOP, CloudVolume.sliceShade(1.0f), 1e-6f);
         assertTrue(CloudVolume.sliceShade(1.0f) > CloudVolume.sliceShade(0.0f));
+        assertTrue(CloudVolume.sliceShade(0.5f) > CloudVolume.sliceShade(0.2f));
+        assertEquals(CloudVolume.SHADE_BOTTOM, CloudVolume.sliceShade(-0.5f), 1e-6f);
+        assertEquals(CloudVolume.SHADE_BOTTOM, CloudVolume.sliceShade(0.0f), 1e-6f);
+        assertEquals(CloudVolume.SHADE_TOP, CloudVolume.sliceShade(1.0f), 1e-6f);
     }
 
     @Test
-    void cloudShearSlantsTheVolumeOnlyInThreeD() {
-        assertEquals(CloudVolume.DECK_SLICE_SHEAR_BLOCKS,
-                CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, false), 1e-6f);
-        assertEquals(CloudVolume.SCUD_SLICE_SHEAR_BLOCKS,
-                CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, true), 1e-6f);
-        assertTrue(CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, false)
-                > CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, true));
-        assertTrue(CloudVolume.sliceShearBlocks(CloudRenderMode.THREE_D, true) > 0.0f);
-        assertEquals(0.0f, CloudVolume.sliceShearBlocks(CloudRenderMode.TWO_D, false));
-        assertEquals(0.0f, CloudVolume.sliceShearBlocks(CloudRenderMode.TWO_D, true));
-    }
-
-    @Test
-    void sliceEdgeThresholdRoundsOuterSlicesOfTheVolume() {
-        float center = CloudVolume.sliceEdgeThreshold(0.5f);
-        assertEquals(CloudVolume.SLICE_EDGE_CENTER_THRESHOLD, center, 1e-6f);
-        float low = CloudVolume.sliceEdgeThreshold(0.1f);
-        float high = CloudVolume.sliceEdgeThreshold(0.9f);
-        assertEquals(low, high, 1e-6f, "threshold must be symmetric across the slab center");
-        assertTrue(low > center, "outer slices require denser texels (rounded silhouette)");
-        assertEquals(CloudVolume.SLICE_EDGE_CENTER_THRESHOLD
-                        + CloudVolume.SLICE_EDGE_OUTER_THRESHOLD_DELTA,
-                CloudVolume.sliceEdgeThreshold(0.0f), 1e-6f);
-        // Outer threshold must stay well below the alpha upper ramp (0.92) used by the shader.
-        assertTrue(CloudVolume.sliceEdgeThreshold(0.0f) < 0.5f);
-        assertTrue(CloudVolume.sliceEdgeThreshold(0.25f) > CloudVolume.sliceEdgeThreshold(0.4f));
-    }
-
-    @Test
-    void crossWindSliceWarpEvolvesVolumeOnlyInThreeD() {
-        float deckWarp = CloudVolume.sliceWarpBlocks(CloudRenderMode.THREE_D, false);
-        float scudWarp = CloudVolume.sliceWarpBlocks(CloudRenderMode.THREE_D, true);
-        assertEquals(CloudVolume.DECK_SLICE_WARP_BLOCKS, deckWarp, 1e-6f);
-        assertEquals(CloudVolume.SCUD_SLICE_WARP_BLOCKS, scudWarp, 1e-6f);
-        assertTrue(deckWarp > scudWarp && scudWarp > 0.0f);
-        assertEquals(0.0f, CloudVolume.sliceWarpBlocks(CloudRenderMode.TWO_D, false));
-        assertEquals(0.0f, CloudVolume.sliceWarpBlocks(CloudRenderMode.TWO_D, true));
+    void shearAndWarpEvolveStructureWithAltitudeOnlyInThreeD() {
+        assertEquals(CloudVolume.DECK_SHEAR_BLOCKS,
+                CloudVolume.shearBlocks(CloudRenderMode.THREE_D, false), 1e-6f);
+        assertEquals(CloudVolume.SCUD_SHEAR_BLOCKS,
+                CloudVolume.shearBlocks(CloudRenderMode.THREE_D, true), 1e-6f);
+        assertTrue(CloudVolume.shearBlocks(CloudRenderMode.THREE_D, false) > 0.0f);
+        assertEquals(CloudVolume.DECK_WARP_BLOCKS,
+                CloudVolume.warpBlocks(CloudRenderMode.THREE_D, false), 1e-6f);
+        assertEquals(CloudVolume.SCUD_WARP_BLOCKS,
+                CloudVolume.warpBlocks(CloudRenderMode.THREE_D, true), 1e-6f);
+        assertTrue(CloudVolume.warpBlocks(CloudRenderMode.THREE_D, false)
+                > CloudVolume.warpBlocks(CloudRenderMode.THREE_D, true));
+        assertEquals(0.0f, CloudVolume.shearBlocks(CloudRenderMode.TWO_D, false), 1e-6f);
+        assertEquals(0.0f, CloudVolume.shearBlocks(CloudRenderMode.TWO_D, true), 1e-6f);
+        assertEquals(0.0f, CloudVolume.warpBlocks(CloudRenderMode.TWO_D, false), 1e-6f);
+        assertEquals(0.0f, CloudVolume.warpBlocks(CloudRenderMode.TWO_D, true), 1e-6f);
     }
 }

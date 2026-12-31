@@ -14,6 +14,7 @@ import com.mojang.logging.LogUtils;
 import com.snow.Constants;
 import com.snow.core.AtmosphereSky;
 import com.snow.core.CelestialSky;
+import com.snow.core.FrameProfile;
 import com.snow.menu.MenuWorldController;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -169,6 +170,8 @@ public final class SnowSkyRenderer {
         if (level == null || camera == null) {
             return;
         }
+        long skyStart = FrameProfiler.start();
+        try {
         AtmosphereSky.SkyColors colors = SnowPalette.palette(level, camera, partialTick);
         long dayTime = level.getDayTime();
 
@@ -195,9 +198,16 @@ public final class SnowSkyRenderer {
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
 
+            long domeStart = FrameProfiler.start();
             drawSkyDome(colors);
-            drawStars(poseStack, projectionMatrix, dayTime, partialTick, colors.starVisibility());
+            FrameProfiler.record(FrameProfile.Stage.SKY_DOME, domeStart);
+            long starsStart = FrameProfiler.start();
+            drawStars(poseStack, projectionMatrix, dayTime, partialTick,
+                    colors.starVisibility());
+            FrameProfiler.record(FrameProfile.Stage.SKY_STARS, starsStart);
+            long celestialStart = FrameProfiler.start();
             drawSunAndMoon(level, colors);
+            FrameProfiler.record(FrameProfile.Stage.SKY_CELESTIAL, celestialStart);
         } finally {
             modelViewStack.popPose();
             RenderSystem.applyModelViewMatrix();
@@ -212,6 +222,9 @@ public final class SnowSkyRenderer {
             }
         }
         logIfNeeded(colors);
+        } finally {
+            FrameProfiler.record(FrameProfile.Stage.SKY, skyStart);
+        }
     }
 
     /** Large camera-centered sphere with the horizon->zenith atmospheric gradient. */

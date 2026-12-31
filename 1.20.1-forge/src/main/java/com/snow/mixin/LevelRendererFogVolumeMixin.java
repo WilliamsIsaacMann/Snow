@@ -1,6 +1,7 @@
 package com.snow.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.snow.client.FrameProfiler;
 import com.snow.client.SnowFogVolumeRenderer;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.GameRenderer;
@@ -28,11 +29,24 @@ public abstract class LevelRendererFogVolumeMixin {
                     + "Lnet/minecraft/client/renderer/LightTexture;"
                     + "Lorg/joml/Matrix4f;)V";
 
+    @Inject(method = RENDER_LEVEL, at = @At("HEAD"))
+    private void snow$beginFrameLagProfile(PoseStack poseStack, float partialTick,
+                                           long finishNanoTime, boolean renderBlockOutline,
+                                           Camera camera, GameRenderer gameRenderer,
+                                           LightTexture lightTexture, Matrix4f projectionMatrix,
+                                           CallbackInfo callback) {
+        FrameProfiler.beginFrame();
+    }
+
     @Inject(method = RENDER_LEVEL, at = @At("TAIL"))
     private void snow$renderVolumeFog(PoseStack poseStack, float partialTick, long finishNanoTime,
                                       boolean renderBlockOutline, Camera camera,
                                       GameRenderer gameRenderer, LightTexture lightTexture,
                                       Matrix4f projectionMatrix, CallbackInfo callback) {
-        SnowFogVolumeRenderer.render(camera, partialTick);
+        try {
+            SnowFogVolumeRenderer.render(camera, partialTick);
+        } finally {
+            FrameProfiler.endFrame();
+        }
     }
 }

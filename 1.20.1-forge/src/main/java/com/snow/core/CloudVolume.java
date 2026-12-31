@@ -1,156 +1,194 @@
 package com.snow.core;
 
 /**
- * Pure geometry/weight math for the 3D volumetric cloud slab (default cloud mode).
+ * Pure geometry and density math for the round-26 continuous 3D cloud volume (default cloud
+ * mode), mirrored by {@code snow:clouds} ({@code clouds.fsh}).
  *
- * <p>Each cloud compositing layer (or scud layer) becomes a real vertical volume slab centered
- * on its own altitude: {@code sliceCount} cloud slices are spread across {@code thicknessBlocks}
- * and the {@code snow:clouds} fragment shader loops over them per pixel, compositing the rounded
- * vertical opacity profile into one smooth volumetric cloud body. Round 25 makes the volume
- * unmistakable: deck slabs are 34 blocks thick with 8 slices (scud 12 blocks / 5 slices), the
- * per-slice weights use a broad square-root bell so outer slices contribute visible silhouette
- * mass, upper/lower slices are sheared downwind AND warped across the wind so they sample
- * different cloud structure instead of stacking an identical silhouette, and the outer-slice
- * edge thresholds carve variable-density overcast texture into rounded billowing lobes.</p>
+ * <p>Instead of stacking fixed-height cloud slabs, the whole sky between
+ * {@link #DECK_MIN_ALTITUDE} and {@link #DECK_MAX_ALTITUDE} (158..298 blocks) is one continuous
+ * raymarched cloud field. Every view ray is intersected with that altitude range and sampled
+ * in {@link #VOLUME_STEPS} steps. The cloud texture's alpha and baked luminance decide how
+ * much of the field exists at that horizontal location ({@link #shape(float, float)}): low
+ * alpha/highlights stay a thin, light wispy veil near the middle altitudes, while dense bright
+ * cloud cores grow into thick, heavy towers that extend both downward and upward
+ * ({@link #baseAltitude}, {@link #thicknessBlocks}, {@link #topAltitude}). Height-dependent
+ * wind shear and cross-wind warp sample different structure at every altitude, so the mass is
+ * genuinely volumetric from below and from the side instead of reading as one flat layer.</p>
  *
- * <p>2D mode uses a single slice ({@code sliceCount = 1}, spacing 0, weight norm 1, no shear,
- * warp, edge rounding or vertical shading) at the layer's own altitude, reproducing the flat
- * multi-altitude cloud planes with the exact same shader/textures.</p>
+ * <p>Each sample uses a smooth vertical density profile ({@link #verticalProfile}: soft
+ * rounded bottom and top, dense core), Beer-Lambert extinction
+ * ({@link #stepAlpha}), vertical cool-underside lighting ({@link #sliceShade}) and the cloud
+ * color tint. Horizon haze is merged into the same single pass (no separate mask pass).
+ * 2D mode stays the accepted flat planar sheets: the shader branches on {@code Volume3D < 0.5}
+ * and never runs the volume raymarch.</p>
  */
 public final class CloudVolume {
-    /** Slices stacked inside one main cloud-deck compositing slab in 3D mode. */
-    public static final int DECK_SLICES = 8;
-    /** Vertical slab thickness in blocks for each main deck layer (34 blocks). */
-    public static final float DECK_THICKNESS_BLOCKS = 34.0f;
-    /** Slices stacked inside one low scud slab in 3D mode. */
-    public static final int SCUD_SLICES = 5;
-    /** Vertical slab thickness in blocks for each low scud layer (12 blocks). */
-    public static final float SCUD_THICKNESS_BLOCKS = 12.0f;
-    /**
-     * Total optical-depth multiplier across a slab's slices: slightly above 1 so opaque cloud
-     * cores become fully opaque while thin fringes stay soft (puffy volume rather than a
-     * translucent flat sheet). Chosen together with the broad square-root bell profile so the
-     * outer slices carry real silhouette mass and the accumulated opacity stays smooth.
-     */
-    public static final float DECK_WEIGHT_SCALE = 1.55f;
-    public static final float SCUD_WEIGHT_SCALE = 1.45f;
-    /**
-     * Wind shear across a 3D slab: upper slices are shifted downwind relative to lower slices
-     * by this many blocks, shearing the cloud profile instead of stacking identical silhouettes.
-     * Zero in 2D mode (no shear on the flat plane).
-     */
-    public static final float DECK_SLICE_SHEAR_BLOCKS = 28.0f;
-    public static final float SCUD_SLICE_SHEAR_BLOCKS = 12.0f;
-    /**
-     * Cross-wind slice warp: upper slices also slide sideways perpendicular to the wind by this
-     * many blocks across the slab, so every altitude samples noticeably different cloud
-     * structure (lumpy evolving sides and actual volume, not an extruded cutout). Zero in 2D.
-     */
-    public static final float DECK_SLICE_WARP_BLOCKS = 34.0f;
-    public static final float SCUD_SLICE_WARP_BLOCKS = 14.0f;
-    /** Rounded-volume edge thresholds (mirrored in clouds.fsh): minimal at slab center. */
-    public static final float SLICE_EDGE_CENTER_THRESHOLD = 0.06f;
-    public static final float SLICE_EDGE_OUTER_THRESHOLD_DELTA = 0.42f;
-    /** Shader brightness range for the lowest to highest 3D slice (cool underside tint too). */
-    public static final float SLICE_SHADE_BOTTOM = 0.78f;
-    public static final float SLICE_SHADE_TOP = 1.00f;
+    /** Maximum raymarch samples per pixel for one 3D cloud volume (performance-bounded). */
+    public static final int VOLUME_STEPS = 18;
 
-    /** Number of slices for a cloud layer in the given mode. */
-    public static int slices(CloudRenderMode mode, boolean scud) {
-        if (mode != CloudRenderMode.THREE_D) {
-            return 1;
-        }
-        return scud ? SCUD_SLICES : DECK_SLICES;
+    /** Continuous deck volume altitude span in world blocks (same sky-wide cloud field). */
+    public static final float DECK_MIN_ALTITUDE = 158.0f;
+    public static final float DECK_MAX_ALTITUDE = 298.0f;
+    /** Low scud volume span (only in heavy snow / blizzard). */
+    public static final float SCUD_MIN_ALTITUDE = 132.0f;
+    public static final float SCUD_MAX_ALTITUDE = 210.0f;
+
+    /** Texture alpha ramp that decides whether a location carries light cloud or heavy cloud. */
+    public static final float SHAPE_ALPHA_LOW = 0.12f;
+    public static final float SHAPE_ALPHA_HIGH = 0.88f;
+    /** Baked cloud luminance ramp (shaded vs sunlit cloud body) driving vertical thickness. */
+    public static final float RELIEF_LOW = 0.42f;
+    public static final float RELIEF_HIGH = 0.95f;
+    public static final float SHAPE_RELIEF_FLOOR = 0.55f;
+    public static final float SHAPE_RELIEF_GAIN = 0.45f;
+
+    /**
+     * Vertical placement as fractions of the volume's altitude range:
+     * {@code base = min + (BASE_FRACTION_HIGH - BASE_SHAPE_DROP_FRACTION * shape) * range}
+     * ({@code base} drops as clouds get thicker, so thick towers grow downward as well as up)
+     * and {@code thickness = (THICKNESS_MIN_FRACTION + THICKNESS_SHAPE_FRACTION * shape) * range}.
+     * Thin wisps are ~24 blocks thick near 198..222; heavy cores are ~136 blocks thick spanning
+     * about 161..297 on the deck range.
+     */
+    public static final float BASE_FRACTION_HIGH = 0.29f;
+    public static final float BASE_SHAPE_DROP_FRACTION = 0.27f;
+    public static final float THICKNESS_MIN_FRACTION = 0.17f;
+    public static final float THICKNESS_SHAPE_FRACTION = 0.80f;
+
+    /** Vertical density profile: soft bottom rise over 14% of thickness, fall from 58% to top. */
+    public static final float PROFILE_BOTTOM_RISE = 0.14f;
+    public static final float PROFILE_TOP_FALL_START = 0.58f;
+    /** Extinction per block of cloud density (Beer-Lambert optical depth -> alpha). */
+    public static final float EXTINCTION_PER_BLOCK = 0.06f;
+
+    /** Vertical lighting: shaded cool underside -> bright white top. */
+    public static final float SHADE_BOTTOM = 0.62f;
+    public static final float SHADE_TOP = 1.00f;
+    public static final float SHADE_RAMP = 1.15f;
+    public static final float UNDERSIDE_TINT_R = 0.80f;
+    public static final float UNDERSIDE_TINT_G = 0.86f;
+    public static final float UNDERSIDE_TINT_B = 0.97f;
+
+    /** Height-dependent UV shear/warp inside each volume (blocks across the full altitude span). */
+    public static final float DECK_SHEAR_BLOCKS = 36.0f;
+    public static final float DECK_WARP_BLOCKS = 40.0f;
+    public static final float SCUD_SHEAR_BLOCKS = 20.0f;
+    public static final float SCUD_WARP_BLOCKS = 22.0f;
+
+    /** World-anchored texture tile sizes for the volume draws (blocks). */
+    public static final float DECK_VOLUME_TILE_BLOCKS = 2000.0f;
+    public static final float SCUD_VOLUME_TILE_BLOCKS = 900.0f;
+
+    /** True when this mode uses the continuous raymarched volume instead of flat sheets. */
+    public static boolean isThreeD(CloudRenderMode mode) {
+        return mode == CloudRenderMode.THREE_D;
     }
 
-    /** Slab thickness in blocks for a layer in the given mode (0 in 2D). */
-    public static float thicknessBlocks(CloudRenderMode mode, boolean scud) {
-        if (mode != CloudRenderMode.THREE_D) {
+    public static float minAltitude(CloudRenderMode mode, boolean scud) {
+        if (!isThreeD(mode)) {
             return 0.0f;
         }
-        return scud ? SCUD_THICKNESS_BLOCKS : DECK_THICKNESS_BLOCKS;
+        return scud ? SCUD_MIN_ALTITUDE : DECK_MIN_ALTITUDE;
     }
 
-    /** Distance between adjacent slices in blocks (0 for a single 2D slice). */
-    public static float sliceSpacing(CloudRenderMode mode, boolean scud) {
-        int count = slices(mode, scud);
-        if (count <= 1) {
+    public static float maxAltitude(CloudRenderMode mode, boolean scud) {
+        if (!isThreeD(mode)) {
             return 0.0f;
         }
-        return thicknessBlocks(mode, scud) / (float) count;
+        return scud ? SCUD_MAX_ALTITUDE : DECK_MAX_ALTITUDE;
     }
 
-    /**
-     * Broad bell profile shared by the shader and weight normalization:
-     * {@code sqrt(sin(pi * t))}. It rises smoothly to 1 at the slab center and gives the outer
-     * slices much more weight than a plain sine bell so the cloud's top/bottom silhouette reads
-     * as a real volume. For a single slice t = 0.5 it is exactly 1.
-     */
-    public static float sliceWeight(float t) {
-        double sine = Math.sin(Math.PI * (double) t);
-        return sine <= 0.0d ? 0.0f : (float) Math.sqrt(sine);
-    }
-
-    /**
-     * Weight normalization factor for the shader: each slice alpha is multiplied by
-     * {@code sqrt(sin(pi * t)) * weightNorm}, where {@code t = (index + 0.5) / sliceCount}.
-     * For a single slice weightNorm is exactly 1.0, so 2D mode matches the old flat alpha.
-     */
-    public static float weightNorm(int sliceCount, float weightScale) {
-        if (sliceCount <= 1) {
-            return 1.0f;
-        }
-        double sum = 0.0d;
-        for (int i = 0; i < sliceCount; i++) {
-            double t = ((double) i + 0.5d) / (double) sliceCount;
-            sum += Math.sqrt(Math.sin(Math.PI * t));
-        }
-        return (float) ((double) weightScale / sum);
-    }
-
-    /** World altitude of slice {@code index} for a slab centered on {@code centerAltitude}. */
-    public static float sliceAltitude(float centerAltitude, int index, int sliceCount,
-                                      float sliceSpacing) {
-        return centerAltitude
-                + ((float) index + 0.5f - 0.5f * (float) sliceCount) * sliceSpacing;
-    }
-
-    /**
-     * Wind-shear offset in blocks applied to a slice across the slab thickness t in [0, 1]
-     * (relative to the slab center). Zero in 2D mode, positive in 3D.
-     */
-    public static float sliceShearBlocks(CloudRenderMode mode, boolean scud) {
-        if (mode != CloudRenderMode.THREE_D) {
+    public static float shearBlocks(CloudRenderMode mode, boolean scud) {
+        if (!isThreeD(mode)) {
             return 0.0f;
         }
-        return scud ? SCUD_SLICE_SHEAR_BLOCKS : DECK_SLICE_SHEAR_BLOCKS;
+        return scud ? SCUD_SHEAR_BLOCKS : DECK_SHEAR_BLOCKS;
     }
 
-    /**
-     * Cross-wind warp offset in blocks applied to a slice across the slab thickness t in [0, 1]
-     * (relative to the slab center), perpendicular to the wind direction. Zero in 2D mode.
-     */
-    public static float sliceWarpBlocks(CloudRenderMode mode, boolean scud) {
-        if (mode != CloudRenderMode.THREE_D) {
+    public static float warpBlocks(CloudRenderMode mode, boolean scud) {
+        if (!isThreeD(mode)) {
             return 0.0f;
         }
-        return scud ? SCUD_SLICE_WARP_BLOCKS : DECK_SLICE_WARP_BLOCKS;
+        return scud ? SCUD_WARP_BLOCKS : DECK_WARP_BLOCKS;
+    }
+
+    public static float volumeTileBlocks(CloudRenderMode mode, boolean scud) {
+        if (!isThreeD(mode)) {
+            return 0.0f;
+        }
+        return scud ? SCUD_VOLUME_TILE_BLOCKS : DECK_VOLUME_TILE_BLOCKS;
     }
 
     /**
-     * Alpha threshold used to round the outer slices of a 3D cloud volume: center slices keep
-     * the full soft texture alpha, the top/bottom slices shed their faintest fringes so the
-     * silhouette bulges in the middle like a real billowing cloud (2D keeps exact texture
-     * alpha and does not call this). Mirrored by clouds.fsh.
+     * Local cloud shape in [0, 1]: texture alpha ramp times (floor + gain * luminance relief).
+     * Zero means no cloud body at this horizontal location; small values are thin light cloud;
+     * values near 1 are heavy, thick cloud towers.
      */
-    public static float sliceEdgeThreshold(float t) {
-        float edge = Math.abs(2.0f * t - 1.0f);
-        return SLICE_EDGE_CENTER_THRESHOLD + SLICE_EDGE_OUTER_THRESHOLD_DELTA * edge;
+    public static float shape(float textureAlpha, float luminance) {
+        float alpha = smoothstep(SHAPE_ALPHA_LOW, SHAPE_ALPHA_HIGH, clamp01(textureAlpha));
+        float relief = smoothstep(RELIEF_LOW, RELIEF_HIGH, clamp01(luminance));
+        return alpha * (SHAPE_RELIEF_FLOOR + SHAPE_RELIEF_GAIN * relief);
     }
 
-    /** Per-slice vertical brightness (bottom slightly shaded, top bright white). */
-    public static float sliceShade(float t) {
-        return SLICE_SHADE_BOTTOM + (SLICE_SHADE_TOP - SLICE_SHADE_BOTTOM) * t;
+    /** Bottom altitude of the local cloud body; thick clouds start lower. */
+    public static float baseAltitude(float rangeMin, float rangeMax, float shape) {
+        float range = Math.max(0.0f, rangeMax - rangeMin);
+        float s = clamp01(shape);
+        return rangeMin + (BASE_FRACTION_HIGH - BASE_SHAPE_DROP_FRACTION * s) * range;
+    }
+
+    /** Vertical thickness of the local cloud body; dense areas grow much taller than wisps. */
+    public static float thicknessBlocks(float rangeMin, float rangeMax, float shape) {
+        float range = Math.max(0.0f, rangeMax - rangeMin);
+        float s = clamp01(shape);
+        return (THICKNESS_MIN_FRACTION + THICKNESS_SHAPE_FRACTION * s) * range;
+    }
+
+    public static float topAltitude(float rangeMin, float rangeMax, float shape) {
+        return baseAltitude(rangeMin, rangeMax, shape)
+                + thicknessBlocks(rangeMin, rangeMax, shape);
+    }
+
+    /** Smooth vertical density profile: 0 outside, soft rounded edges, 1 in the core. */
+    public static float verticalProfile(float heightFraction) {
+        float h = clamp01(heightFraction);
+        return smoothstep(0.0f, PROFILE_BOTTOM_RISE, h)
+                * (1.0f - smoothstep(PROFILE_TOP_FALL_START, 1.0f, h));
+    }
+
+    /**
+     * Beer-Lambert step opacity for one raymarch sample: texture alpha times local shape,
+     * vertical profile, step length, extinction and the deck transition weight.
+     */
+    public static float stepAlpha(float textureAlpha, float shape, float profile,
+                                  float stepLengthBlocks, float layerAlpha) {
+        float density = clamp01(textureAlpha) * clamp01(shape) * clamp01(profile);
+        float distance = Math.max(0.0f, stepLengthBlocks);
+        float weight = clamp01(layerAlpha);
+        double opticalDepth = (double) density * (double) distance
+                * (double) EXTINCTION_PER_BLOCK * (double) weight;
+        return (float) (1.0d - Math.exp(-opticalDepth));
+    }
+
+    /** Vertical brightness of a cloud sample (shaded bottom, bright top). */
+    public static float sliceShade(float heightFraction) {
+        float ramp = clamp01(heightFraction * SHADE_RAMP);
+        return SHADE_BOTTOM + (SHADE_TOP - SHADE_BOTTOM) * ramp;
+    }
+
+    private static float smoothstep(float edge0, float edge1, float x) {
+        if (edge1 <= edge0) {
+            return x >= edge1 ? 1.0f : 0.0f;
+        }
+        float t = clamp01((x - edge0) / (edge1 - edge0));
+        return t * t * (3.0f - 2.0f * t);
+    }
+
+    private static float clamp01(float value) {
+        if (!Float.isFinite(value)) {
+            return 0.0f;
+        }
+        return Math.max(0.0f, Math.min(1.0f, value));
     }
 
     private CloudVolume() {

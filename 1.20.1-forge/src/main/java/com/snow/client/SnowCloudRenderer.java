@@ -15,6 +15,7 @@ import com.snow.core.AtmosphereSky;
 import com.snow.core.CloudDrift;
 import com.snow.core.CloudRenderMode;
 import com.snow.core.CloudVolume;
+import com.snow.core.FrameProfile;
 import com.snow.menu.MenuWorldController;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -29,6 +30,7 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Smooth, realistic snow-weather cloud decks replacing vanilla's blocky clouds.
@@ -55,28 +57,39 @@ import java.util.List;
  * <p><b>Cloud mode (default 3D with depth, selectable in Video Settings):</b> {@link
  * com.snow.client.SnowVideoSettings} adds a <em>Snow clouds: 3D / 2D</em> button to vanilla
  * Video Settings, persisted in {@code config/snow-client.json} ({@code cloudMode}) and read
- * through {@link SnowClientConfig}. In <b>3D mode</b> every compositing layer is a thick
- * vertical volume slab ({@link CloudVolume}: 8 slices across 34 blocks for the main deck,
- * 5 slices across 12 blocks for scud); the registered {@code snow:clouds} fragment shader
- * intersects each pixel's view ray with all stacked slice planes, applies a broad
- * bell-shaped vertical opacity profile, wind shear plus cross-wind slice warp, rounded edge
- * alpha carving and per-slice shading (bottom slightly shaded, top bright white), compositing
- * them into one billowing 3D cloud volume per pixel. In <b>2D mode</b> the same shader uses
- * one slice at the layer's own altitude and reproduces the previous flat multi-altitude 2D
- * cloud planes. Both modes share the smooth sheets, drift and weather
- * crossfades. While clouds are held in the sky they keep real vertical depth and parallax
- * when moving/flying, and every UV is computed per fragment on a static unit-direction dome
- * VBO - no per-frame CPU vertex generation, no coarse polygon UV projection, so edges stay
- * perfectly smooth and the clouds never read as blocky.</p>
+ * through {@link SnowClientConfig}. In <b>3D mode</b> (round 26) the whole sky between
+ * {@link CloudVolume#DECK_MIN_ALTITUDE} and {@link CloudVolume#DECK_MAX_ALTITUDE} (158..298
+ * blocks) is ONE continuous raymarched cloud volume per active deck, not fixed-height slabs:
+ * the fragment shader intersects every view ray with that altitude range and takes
+ * {@link CloudVolume#VOLUME_STEPS} samples. The cloud sheet's alpha and baked luminance decide
+ * how much cloud exists at each location ({@link CloudVolume#shape}): thin locations stay a
+ * light, short wispy veil near the middle altitude, while dense bright cores grow much
+ * thicker and extend both downward and upward ({@link CloudVolume#baseAltitude} /
+ * {@link CloudVolume#thicknessBlocks}) - real sky-wide cloud cover with strong thin-versus-thick
+ * height variation. Height-dependent wind shear and cross-wind warp sample different structure
+ * at every altitude; a smooth vertical density profile, Beer-Lambert extinction, shaded cool
+ * underside and bright top make the mass visibly volumetric from below. Horizon haze is merged
+ * into the same fragment pass, and each deck is a single draw call (scud uses its own low
+ * 132..210 volume). In <b>2D mode</b> the same shader branches on {@code Volume3D < 0.5} and
+ * draws the accepted flat multi-altitude planes (normal + mask passes). Both modes share the
+ * smooth sheets, drift and weather crossfades. Every UV is computed per fragment on a static
+ * unit-direction dome VBO - no per-frame CPU vertex generation, no coarse polygon UV
+ * projection, so edges stay smooth and the clouds never read as blocky.</p>
  *
- * <p><b>Real cloud structure, no repeating grid and no random crosshatch:</b> every cloud sheet
- * is wind-structured along its texture U axis. The renderer composites three copies of each
- * sheet at different world tile scales (3400, 2200 and 1400 blocks), different rotations,
- * different altitudes (centres 282, 240 and 200 blocks, 34-block slabs) and different UV
- * offsets. The reachable dome radius is min(3072, 0.92 * renderDistanceChunks * 64) = 1884
- * blocks at 32 chunks, smaller than both the 3400 and 2200 tiles, so the far and middle decks
- * never repeat inside the visible dome (the nearer 1400 tile repeats but is mixed with those
- * two). The scud uses its own two-layer composite at 180 and 166 blocks.</p>
+ * <p><b>Texture structure, no repeating grid:</b> each sheet is wind-structured along its
+ * texture U axis. In 3D mode the main deck uses one world-anchored tile of 2000 blocks (larger
+ * than the reachable dome radius min(3072, 0.92 * renderDistanceChunks * 64) = 1884 blocks at
+ * 32 chunks, so the volume never repeats inside the visible dome); scud uses a 900-block tile
+ * correlated with its own low range. In 2D mode the accepted composite still uses the three
+ * flat deck planes at 282/240/200 blocks (tiles 3400/2200/1400) and two scud planes at
+ * 180/166 blocks (tiles 1300/800).</p>
+ *
+ * <p><b>No horizon line / band (aerial perspective):</b> the 3D volume fades its cloud color
+ * into the exact horizon/fog color near the horizon ({@link AtmosphereSky#CLOUD_HAZE_END_ELEVATION},
+ * ~24 degrees) inside the same raymarch pass, so distant clouds dissolve into haze while still
+ * covering the sky and no cloud-free band or bright fringe appears. In 2D mode each sheet still
+ * has a white-RGB {@code *_mask.png} twin drawn in horizon color with alpha rising toward the
+ * horizon ({@link AtmosphereSky#cloudHorizonFade}).</p>
  *
  * <p><b>Phase-continuous, gentle drift:</b> cloud travel is accumulated incrementally through
  * {@link CloudDrift} (real tick delta times current speed) instead of multiplying absolute
@@ -332,8 +345,13 @@ public final class SnowCloudRenderer {
             AtmosphereSky.SkyColors colors = SnowPalette.palette(level, camera, partialTick);
             float harshness = SnowPalette.harshness(level, partialTick);
             float fairWeather = managed ? ClientSnowWeather.fairWeather() : 0.0f;
-            drawCloudDeck(level, colors, harshness, snowfall, fairWeather, partialTick, poseStack,
-                    projectionMatrix, camX, camY, camZ);
+            long cloudStart = FrameProfiler.start();
+            try {
+                drawCloudDeck(level, colors, harshness, snowfall, fairWeather, partialTick,
+                        poseStack, projectionMatrix, camX, camY, camZ);
+            } finally {
+                FrameProfiler.record(FrameProfile.Stage.CLOUDS, cloudStart);
+            }
             return true;
         } catch (Throwable failure) {
             if (!errorLogged) {
@@ -422,25 +440,43 @@ public final class SnowCloudRenderer {
             if (useShader) {
                 RenderSystem.setShader(() -> cloudShader);
                 domeBuffer.bind();
+                long drawStart = FrameProfiler.start();
                 try {
-                    for (ActiveDeck deck : active) {
-                        drawDeckPassShader(cloudShader, deck, false, colors, poseStack,
-                                projectionMatrix, mode, domeRadius, camX, camY, camZ);
-                    }
-                    for (ActiveDeck deck : active) {
-                        drawDeckPassShader(cloudShader, deck, true, colors, poseStack,
-                                projectionMatrix, mode, domeRadius, camX, camY, camZ);
+                    if (CloudVolume.isThreeD(mode)) {
+                        // One continuous sky-wide volume draw per active deck: the shader
+                        // raymarches the whole altitude range and merges horizon haze into the
+                        // same pass (replaces the old per-layer / normal+haze slice draws).
+                        for (ActiveDeck deck : active) {
+                            drawDeckVolumeShader(cloudShader, deck, colors, poseStack,
+                                    projectionMatrix, domeRadius, camX, camY, camZ);
+                        }
+                    } else {
+                        // Accepted 2D mode: flat multi-altitude sheets, normal + haze passes.
+                        for (ActiveDeck deck : active) {
+                            drawDeckPass2DShader(cloudShader, deck, false, colors, poseStack,
+                                    projectionMatrix, domeRadius, camX, camY, camZ);
+                        }
+                        for (ActiveDeck deck : active) {
+                            drawDeckPass2DShader(cloudShader, deck, true, colors, poseStack,
+                                    projectionMatrix, domeRadius, camX, camY, camZ);
+                        }
                     }
                 } finally {
+                    FrameProfiler.record(FrameProfile.Stage.CLOUD_DRAW, drawStart);
                     VertexBuffer.unbind();
                 }
             } else {
                 RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
-                for (ActiveDeck deck : active) {
-                    drawDeckPassLegacy(deck, false, colors, domeRadius, camX, camY, camZ);
-                }
-                for (ActiveDeck deck : active) {
-                    drawDeckPassLegacy(deck, true, colors, domeRadius, camX, camY, camZ);
+                long drawStart = FrameProfiler.start();
+                try {
+                    for (ActiveDeck deck : active) {
+                        drawDeckPassLegacy(deck, false, colors, domeRadius, camX, camY, camZ);
+                    }
+                    for (ActiveDeck deck : active) {
+                        drawDeckPassLegacy(deck, true, colors, domeRadius, camX, camY, camZ);
+                    }
+                } finally {
+                    FrameProfiler.record(FrameProfile.Stage.CLOUD_DRAW, drawStart);
                 }
             }
         } finally {
@@ -469,7 +505,7 @@ public final class SnowCloudRenderer {
     }
 
     // ---------------------------------------------------------------------------------------
-    // GPU volumetric path (default 3D, and 2D via one slice)
+    // GPU cloud path (default continuous 3D volume, plus accepted flat 2D sheets)
     // ---------------------------------------------------------------------------------------
 
     /**
@@ -522,34 +558,90 @@ public final class SnowCloudRenderer {
         buffer.vertex(DOME_X[index], DOME_Y[index], DOME_Z[index]).endVertex();
     }
 
-    /** Draws every layer of one deck in normal or haze pass through the volumetric shader. */
-    private static void drawDeckPassShader(ShaderInstance shader, ActiveDeck deck,
-                                           boolean hazePass, AtmosphereSky.SkyColors colors,
-                                           PoseStack poseStack, Matrix4f projectionMatrix,
-                                           CloudRenderMode mode, float domeRadius,
-                                           double camX, double camY, double camZ) {
-        ResourceLocation texture = hazePass ? deck.mask() : deck.texture();
-        AtmosphereSky.RGB color = hazePass ? colors.horizon()
-                : colors.cloudTint().scale(deck.brightness());
-        int sliceCount = CloudVolume.slices(mode, deck.scud());
-        float sliceSpacing = CloudVolume.sliceSpacing(mode, deck.scud());
-        float weightNorm = CloudVolume.weightNorm(sliceCount,
-                deck.scud() ? CloudVolume.SCUD_WEIGHT_SCALE : CloudVolume.DECK_WEIGHT_SCALE);
-        float hazeFlag = hazePass ? 1.0f : 0.0f;
+    /**
+     * Draws one deck as a single continuous raymarched 3D cloud volume spanning the whole sky
+     * altitude range. The texture's alpha/luminance decides thin, light cloud versus thick,
+     * heavy cloud towers with real height variation; wind shear/warp evolve the structure with
+     * altitude; horizon haze is merged inside the same fragment pass.
+     */
+    private static void drawDeckVolumeShader(ShaderInstance shader, ActiveDeck deck,
+                                             AtmosphereSky.SkyColors colors, PoseStack poseStack,
+                                             Matrix4f projectionMatrix, float domeRadius,
+                                             double camX, double camY, double camZ) {
+        boolean scud = deck.scud();
+        // The near layer supplies the volume's rotation, UV offset and drift speed; the volume
+        // itself uses one world-anchored texture tile for the whole sky field.
+        CloudLayer baseLayer = scud ? SCUD_LAYERS[1] : DECK_LAYERS[2];
+        float minAltitude = CloudVolume.minAltitude(CloudRenderMode.THREE_D, scud);
+        float maxAltitude = CloudVolume.maxAltitude(CloudRenderMode.THREE_D, scud);
+        float tileBlocks = CloudVolume.volumeTileBlocks(CloudRenderMode.THREE_D, scud);
+        double driftBlocks = deck.travelBlocks() * (double) baseLayer.driftScale();
+        double driftX = driftBlocks * (double) WIND_COS;
+        double driftZ = driftBlocks * (double) WIND_SIN;
+        double cosRotation = baseLayer.cosRotation;
+        double sinRotation = baseLayer.sinRotation;
+        float uvOffsetU = baseLayer.offsetU()
+                + (float) ((driftX * cosRotation - driftZ * sinRotation) / (double) tileBlocks);
+        float uvOffsetV = baseLayer.offsetV()
+                + (float) ((driftX * sinRotation + driftZ * cosRotation) / (double) tileBlocks);
+        AtmosphereSky.RGB color = colors.cloudTint().scale(deck.brightness());
+        float alpha = clamp01(deck.weight());
+
         setFloatUniform(shader, "DomeRadius", domeRadius);
         setVec3Uniform(shader, "CamPos", (float) camX, (float) camY, (float) camZ);
         setVec3Uniform(shader, "HorizonColor", colors.horizon().r(), colors.horizon().g(),
                 colors.horizon().b());
-        setFloatUniform(shader, "SliceCount", (float) sliceCount);
-        setFloatUniform(shader, "SliceSpacing", sliceSpacing);
-        setFloatUniform(shader, "WeightNorm", weightNorm);
-        setFloatUniform(shader, "HazePass", hazeFlag);
-        setFloatUniform(shader, "SliceShearBlocks",
-                CloudVolume.sliceShearBlocks(mode, deck.scud()));
-        setFloatUniform(shader, "SliceWarpBlocks",
-                CloudVolume.sliceWarpBlocks(mode, deck.scud()));
+        setFloatUniform(shader, "Volume3D", 1.0f);
+        setFloatUniform(shader, "VolumeMinAltitude", minAltitude);
+        setFloatUniform(shader, "VolumeMaxAltitude", maxAltitude);
+        setFloatUniform(shader, "LayerAltitude", 0.0f);
+        setFloatUniform(shader, "TileBlocks", tileBlocks);
+        setFloatUniform(shader, "RotCos", (float) cosRotation);
+        setFloatUniform(shader, "RotSin", (float) sinRotation);
+        setFloatUniform(shader, "UvOffsetU", uvOffsetU);
+        setFloatUniform(shader, "UvOffsetV", uvOffsetV);
+        setVec3Uniform(shader, "CloudColor", color.r(), color.g(), color.b());
+        setFloatUniform(shader, "LayerAlpha", alpha);
+        setFloatUniform(shader, "HazePass", 0.0f);
         setFloatUniform(shader, "WindDirX", WIND_COS);
         setFloatUniform(shader, "WindDirZ", WIND_SIN);
+        setFloatUniform(shader, "VolumeShearBlocks",
+                CloudVolume.shearBlocks(CloudRenderMode.THREE_D, scud));
+        setFloatUniform(shader, "VolumeWarpBlocks",
+                CloudVolume.warpBlocks(CloudRenderMode.THREE_D, scud));
+
+        RenderSystem.setShaderTexture(0, deck.texture());
+        Matrix4f pose = poseStack.last().pose();
+        FrameProfiler.addCloudDeckDraw();
+        FrameProfiler.addCloudDrawCall();
+        domeBuffer.drawWithShader(pose, projectionMatrix, shader);
+    }
+
+    /**
+     * Accepted flat 2D mode: one plane at each layer's own altitude, drawn in a normal pass
+     * and a horizon-colored mask pass exactly like the accepted pre-3D multi-altitude sheets.
+     */
+    private static void drawDeckPass2DShader(ShaderInstance shader, ActiveDeck deck,
+                                             boolean hazePass, AtmosphereSky.SkyColors colors,
+                                             PoseStack poseStack, Matrix4f projectionMatrix,
+                                             float domeRadius, double camX, double camY,
+                                             double camZ) {
+        ResourceLocation texture = hazePass ? deck.mask() : deck.texture();
+        AtmosphereSky.RGB color = hazePass ? colors.horizon()
+                : colors.cloudTint().scale(deck.brightness());
+        setFloatUniform(shader, "DomeRadius", domeRadius);
+        setVec3Uniform(shader, "CamPos", (float) camX, (float) camY, (float) camZ);
+        setVec3Uniform(shader, "HorizonColor", colors.horizon().r(), colors.horizon().g(),
+                colors.horizon().b());
+        setFloatUniform(shader, "Volume3D", 0.0f);
+        setFloatUniform(shader, "VolumeMinAltitude", 0.0f);
+        setFloatUniform(shader, "VolumeMaxAltitude", 0.0f);
+        setFloatUniform(shader, "HazePass", hazePass ? 1.0f : 0.0f);
+        setFloatUniform(shader, "WindDirX", WIND_COS);
+        setFloatUniform(shader, "WindDirZ", WIND_SIN);
+        setFloatUniform(shader, "VolumeShearBlocks", 0.0f);
+        setFloatUniform(shader, "VolumeWarpBlocks", 0.0f);
+        setVec3Uniform(shader, "CloudColor", color.r(), color.g(), color.b());
 
         RenderSystem.setShaderTexture(0, texture);
         Matrix4f pose = poseStack.last().pose();
@@ -575,9 +667,10 @@ public final class SnowCloudRenderer {
             setFloatUniform(shader, "RotSin", (float) sinRotation);
             setFloatUniform(shader, "UvOffsetU", uvOffsetU);
             setFloatUniform(shader, "UvOffsetV", uvOffsetV);
-            setVec3Uniform(shader, "CloudColor", color.r(), color.g(), color.b());
             setFloatUniform(shader, "LayerAlpha", alphaScale);
 
+            FrameProfiler.addCloudDeckDraw();
+            FrameProfiler.addCloudDrawCall();
             domeBuffer.drawWithShader(pose, projectionMatrix, shader);
         }
     }
@@ -665,6 +758,8 @@ public final class SnowCloudRenderer {
         RenderSystem.setShaderTexture(0, texture);
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
         buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        FrameProfiler.addCloudDeckDraw();
+        FrameProfiler.addCloudDrawCall();
 
         for (int ring = 0; ring + 1 < ELEVATION_COUNT; ring++) {
             float rawAlpha0 = alphaScale * profile[ring];
@@ -729,16 +824,43 @@ public final class SnowCloudRenderer {
         String sheet = clamp01(fairWeather) > 0.999f ? "FAIR_WEATHER_SPARSE"
                 : clamp01(fairWeather) < 0.001f ? "SNOW_DECK" : "CLEAR_TO_SNOW_BLEND";
         String geometry = shaderActive
-                ? (mode == CloudRenderMode.THREE_D ? "3D_VOLUMETRIC_SLAB" : "2D_PLANAR_SHEETS")
+                ? (CloudVolume.isThreeD(mode) ? "3D_CONTINUOUS_VOLUME_FIELD" : "2D_PLANAR_SHEETS")
                 : "2D_PLANAR_SHEETS_LEGACY_FALLBACK";
-        int deckSlices = CloudVolume.slices(mode, false);
-        int scudSlices = CloudVolume.slices(mode, true);
-        float deckSpacing = CloudVolume.sliceSpacing(mode, false);
-        float scudSpacing = CloudVolume.sliceSpacing(mode, true);
-        float deckNorm = CloudVolume.weightNorm(deckSlices, CloudVolume.DECK_WEIGHT_SCALE);
-        float scudNorm = CloudVolume.weightNorm(scudSlices, CloudVolume.SCUD_WEIGHT_SCALE);
         int elevationBands = shaderActive ? DOME_ROW_COUNT - 1 : ELEVATION_COUNT - 1;
         int segments = shaderActive ? DOME_SEGMENTS : SEGMENTS;
+        String volumeDetails;
+        if (shaderActive && CloudVolume.isThreeD(mode)) {
+            volumeDetails = String.format(Locale.ROOT,
+                    "skyWideContinuousVolume=true raymarchSteps=%d "
+                            + "volumeAltitudesDeck=[%.1f, %.1f] "
+                            + "volumeAltitudesScud=[%.1f, %.1f] "
+                            + "thicknessRangeDeck=[%.1f, %.1f] "
+                            + "thicknessRangeScud=[%.1f, %.1f] "
+                            + "baseRangeDeck=[%.1f, %.1f] thinToThick=true "
+                            + "variableHeightByDensity=true mergedHorizonHaze=true "
+                            + "oneVolumePerDeck=true drawCallsSettled=1to2 "
+                            + "shearDeck=%.1f warpDeck=%.1f",
+                    CloudVolume.VOLUME_STEPS,
+                    CloudVolume.DECK_MIN_ALTITUDE, CloudVolume.DECK_MAX_ALTITUDE,
+                    CloudVolume.SCUD_MIN_ALTITUDE, CloudVolume.SCUD_MAX_ALTITUDE,
+                    CloudVolume.thicknessBlocks(CloudVolume.DECK_MIN_ALTITUDE,
+                            CloudVolume.DECK_MAX_ALTITUDE, 0.0f),
+                    CloudVolume.thicknessBlocks(CloudVolume.DECK_MIN_ALTITUDE,
+                            CloudVolume.DECK_MAX_ALTITUDE, 1.0f),
+                    CloudVolume.thicknessBlocks(CloudVolume.SCUD_MIN_ALTITUDE,
+                            CloudVolume.SCUD_MAX_ALTITUDE, 0.0f),
+                    CloudVolume.thicknessBlocks(CloudVolume.SCUD_MIN_ALTITUDE,
+                            CloudVolume.SCUD_MAX_ALTITUDE, 1.0f),
+                    CloudVolume.baseAltitude(CloudVolume.DECK_MIN_ALTITUDE,
+                            CloudVolume.DECK_MAX_ALTITUDE, 1.0f),
+                    CloudVolume.baseAltitude(CloudVolume.DECK_MIN_ALTITUDE,
+                            CloudVolume.DECK_MAX_ALTITUDE, 0.0f),
+                    CloudVolume.DECK_SHEAR_BLOCKS, CloudVolume.DECK_WARP_BLOCKS);
+        } else if (shaderActive) {
+            volumeDetails = "flatPlanarLayers=true sliceCountDeck=1 sliceCountScud=1";
+        } else {
+            volumeDetails = "legacyFlatPlanarLayers=true";
+        }
         LOGGER.info("[snow] realistic cloud deck active: regime={} kind={} harshness={} "
                         + "snowfall={} fairWeather={} cloudSheet={} cloudType={} scudAlpha={} "
                         + "compositeLayers={} tiles=[{}, {}, {}] windAligned=true "
@@ -746,12 +868,7 @@ public final class SnowCloudRenderer {
                         + "cloudsAlwaysPresent=true driftPhaseContinuous=true "
                         + "cloudMode={} cloudGeometry={} shaderPath={} staticDomeVbo={} "
                         + "perFrameVertexBuilds={} elevationBands={} segments={} "
-                        + "cachedLayerRotations=true sliceCountDeck={} sliceCountScud={} "
-                        + "sliceShearDeck={} sliceShearScud={} sliceWarpDeck={} sliceWarpScud={} "
-                        + "roundedVolumeEdges=true coolUndersideTint=true "
-                        + "deckThicknessBlocks={} scudThicknessBlocks={} sliceSpacingDeck={} "
-                        + "sliceSpacingScud={} deckWeightNorm={} scudWeightNorm={} "
-                        + "multiAltitudeDepth=true deckAltitudes=[{}, {}, {}] "
+                        + "cachedLayerRotations=true {} deckAltitudes=[{}, {}, {}] "
                         + "scudAltitudes=[{}, {}] driftBlocksPerTick={} scudDriftBlocksPerTick={} "
                         + "cloudTint=({}, {}, {}) horizon=({}, {}, {}) replacesVanillaClouds=true",
                 regime, kind, harshness, snowfall, fairWeather, sheet,
@@ -764,13 +881,7 @@ public final class SnowCloudRenderer {
                 Math.toDegrees(DECK_LAYERS[2].rotationRadians()),
                 Math.toDegrees((double) AtmosphereSky.CLOUD_HAZE_END_ELEVATION),
                 mode.name(), geometry, shaderActive, shaderActive, shaderActive ? 0 : 1,
-                elevationBands, segments, deckSlices, scudSlices,
-                CloudVolume.sliceShearBlocks(mode, false),
-                CloudVolume.sliceShearBlocks(mode, true),
-                CloudVolume.sliceWarpBlocks(mode, false),
-                CloudVolume.sliceWarpBlocks(mode, true),
-                CloudVolume.thicknessBlocks(mode, false), CloudVolume.thicknessBlocks(mode, true),
-                deckSpacing, scudSpacing, deckNorm, scudNorm,
+                elevationBands, segments, volumeDetails,
                 DECK_LAYERS[0].altitudeAbove(CLOUD_BASE_HEIGHT),
                 DECK_LAYERS[1].altitudeAbove(CLOUD_BASE_HEIGHT),
                 DECK_LAYERS[2].altitudeAbove(CLOUD_BASE_HEIGHT),

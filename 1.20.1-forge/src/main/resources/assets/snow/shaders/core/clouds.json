@@ -19,11 +19,10 @@
         { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
         { "name": "DomeRadius", "type": "float", "count": 1, "values": [ 3072.0 ] },
         { "name": "CamPos", "type": "float", "count": 3, "values": [ 0.0, 70.0, 0.0 ] },
+        { "name": "VolumeMinAltitude", "type": "float", "count": 1, "values": [ 158.0 ] },
+        { "name": "VolumeMaxAltitude", "type": "float", "count": 1, "values": [ 298.0 ] },
         { "name": "LayerAltitude", "type": "float", "count": 1, "values": [ 200.0 ] },
-        { "name": "SliceSpacing", "type": "float", "count": 1, "values": [ 0.0 ] },
-        { "name": "SliceCount", "type": "float", "count": 1, "values": [ 1.0 ] },
-        { "name": "WeightNorm", "type": "float", "count": 1, "values": [ 1.0 ] },
-        { "name": "TileBlocks", "type": "float", "count": 1, "values": [ 1080.0 ] },
+        { "name": "TileBlocks", "type": "float", "count": 1, "values": [ 2000.0 ] },
         { "name": "RotCos", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "RotSin", "type": "float", "count": 1, "values": [ 0.0 ] },
         { "name": "UvOffsetU", "type": "float", "count": 1, "values": [ 0.0 ] },
@@ -32,9 +31,10 @@
         { "name": "HorizonColor", "type": "float", "count": 3, "values": [ 1.0, 1.0, 1.0 ] },
         { "name": "LayerAlpha", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "HazePass", "type": "float", "count": 1, "values": [ 0.0 ] },
-        { "name": "SliceShearBlocks", "type": "float", "count": 1, "values": [ 12.0 ] },
-        { "name": "SliceWarpBlocks", "type": "float", "count": 1, "values": [ 34.0 ] },
+        { "name": "Volume3D", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "WindDirX", "type": "float", "count": 1, "values": [ 0.825 ] },
-        { "name": "WindDirZ", "type": "float", "count": 1, "values": [ 0.565 ] }
+        { "name": "WindDirZ", "type": "float", "count": 1, "values": [ 0.565 ] },
+        { "name": "VolumeShearBlocks", "type": "float", "count": 1, "values": [ 36.0 ] },
+        { "name": "VolumeWarpBlocks", "type": "float", "count": 1, "values": [ 40.0 ] }
     ]
 }

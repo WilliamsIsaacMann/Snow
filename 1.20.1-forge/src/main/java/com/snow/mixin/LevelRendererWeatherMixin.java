@@ -5,7 +5,9 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
 import com.snow.client.ClientSnowWeather;
+import com.snow.client.FrameProfiler;
 import com.snow.core.CoherencePhase;
+import com.snow.core.FrameProfile;
 import com.snow.core.WeatherFog;
 import com.snow.worldgen.SnowWeather;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -149,6 +151,7 @@ public abstract class LevelRendererWeatherMixin {
         float previousBlue = previousColor[2];
         float previousAlpha = previousColor[3];
         int savedTicks = this.ticks;
+        long weatherStart = FrameProfiler.start();
         try {
             // Virtual clock: integrate the real tick delta * current interpolated speed. Never
             // multiply the absolute tick count by a changing speed - that made transitions race
@@ -202,6 +205,7 @@ public abstract class LevelRendererWeatherMixin {
         } catch (Throwable failure) {
             snow$logError("[snow] weather render hook failed - vanilla snow pass may be incomplete", failure);
         } finally {
+            FrameProfiler.record(FrameProfile.Stage.SNOW_WEATHER, weatherStart);
             this.ticks = savedTicks;
             this.snow$passDepth = 0;
             this.snow$activeTexture = null;

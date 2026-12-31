@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import com.snow.core.AtmosphereSky;
+import com.snow.core.FrameProfile;
 import com.snow.core.VolumeFog;
 import com.snow.core.WeatherFog;
 import com.snow.worldgen.SnowWeather;
@@ -78,6 +79,7 @@ public final class SnowFogVolumeRenderer {
      * the hand and HUD are rendered. Must be called on the render thread.
      */
     public static void render(Camera camera, float partialTick) {
+        long fogStart = FrameProfiler.start();
         try {
             if (camera == null || !ClientSnowWeather.isManaged()) {
                 return;
@@ -146,6 +148,7 @@ public final class SnowFogVolumeRenderer {
                     // normal alpha compositing. All shells stay translucent (outer alpha <= 0.55).
                     // Shader color = (fog RGB, shell alpha) drives ColorModulator; the VBO vertex
                     // color is opaque white, so the blended color is fogColor * alpha.
+                    Matrix4f scale = new Matrix4f();
                     for (int shell = alphas.length - 1; shell >= 0; shell--) {
                         float alpha = alphas[shell];
                         if (alpha <= 0.0005f) {
@@ -153,7 +156,8 @@ public final class SnowFogVolumeRenderer {
                         }
                         float radius = VolumeFog.shellRadius(shell + 1, alphas.length, near, far);
                         RenderSystem.setShaderColor(fogColor.r(), fogColor.g(), fogColor.b(), alpha);
-                        Matrix4f scale = new Matrix4f().scale(radius);
+                        scale.identity().scale(radius);
+                        FrameProfiler.addFogShell();
                         unitSphereBuffer.drawWithShader(scale, projection, positionColorShader);
                     }
                 } finally {
@@ -176,6 +180,8 @@ public final class SnowFogVolumeRenderer {
                 errorLogged = true;
                 LOGGER.error("[snow] 3D volume fog shells failed - keeping terrain/particle fog only", failure);
             }
+        } finally {
+            FrameProfiler.record(FrameProfile.Stage.FOG_VOLUME, fogStart);
         }
     }
 

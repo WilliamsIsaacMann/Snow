@@ -2,10 +2,9 @@
 
 uniform sampler2D Sampler0;
 uniform vec3 CamPos;
+uniform float VolumeMinAltitude;
+uniform float VolumeMaxAltitude;
 uniform float LayerAltitude;
-uniform float SliceSpacing;
-uniform float SliceCount;
-uniform float WeightNorm;
 uniform float TileBlocks;
 uniform float RotCos;
 uniform float RotSin;
@@ -15,10 +14,11 @@ uniform vec3 CloudColor;
 uniform vec3 HorizonColor;
 uniform float LayerAlpha;
 uniform float HazePass;
-uniform float SliceShearBlocks;
-uniform float SliceWarpBlocks;
+uniform float Volume3D;
 uniform float WindDirX;
 uniform float WindDirZ;
+uniform float VolumeShearBlocks;
+uniform float VolumeWarpBlocks;
 
 in vec3 rayDir;
 
@@ -27,124 +27,168 @@ out vec4 fragColor;
 const float PI = 3.14159265358979323846;
 const float HAZE_END = 0.42;
 const float MAX_RAY_DISTANCE = 6000.0;
-// Mirrors CloudVolume.SLICE_EDGE_* constants: outer 3D slices shed faint fringes so the
-// volume bulges in the middle (rounded billowing silhouette), never a hard vertical wall.
-const float EDGE_THRESHOLD_CENTER = 0.06;
-const float EDGE_THRESHOLD_OUTER_DELTA = 0.42;
-const float EDGE_ALPHA_UPPER = 0.92;
+
+// Round-26 continuous sky-wide cloud volume: every constant mirrors CloudVolume in Java.
+const int VOLUME_STEPS = 18;
+const float SHAPE_ALPHA_LOW = 0.12;
+const float SHAPE_ALPHA_HIGH = 0.88;
+const float RELIEF_LOW = 0.42;
+const float RELIEF_HIGH = 0.95;
+const float SHAPE_RELIEF_FLOOR = 0.55;
+const float SHAPE_RELIEF_GAIN = 0.45;
+const float BASE_FRACTION_HIGH = 0.29;
+const float BASE_SHAPE_DROP_FRACTION = 0.27;
+const float THICKNESS_MIN_FRACTION = 0.17;
+const float THICKNESS_SHAPE_FRACTION = 0.80;
+const float PROFILE_BOTTOM_RISE = 0.14;
+const float PROFILE_TOP_FALL_START = 0.58;
+const float EXTINCTION_PER_BLOCK = 0.06;
+const float SHADE_BOTTOM = 0.62;
+const float SHADE_TOP = 1.00;
+const float SHADE_RAMP = 1.15;
+const vec3 UNDERSIDE_TINT = vec3(0.80, 0.86, 0.97);
+
+vec2 cloudUv(float worldX, float worldZ) {
+    return vec2((worldX * RotCos - worldZ * RotSin) / TileBlocks + UvOffsetU,
+            (worldX * RotSin + worldZ * RotCos) / TileBlocks + UvOffsetV);
+}
 
 void main() {
     // Per-fragment ray direction: the dome mesh only carries directions, so world-anchored
-    // planar cloud UVs are computed per pixel (no faceted polygon texture projection).
+    // cloud UVs are computed per pixel (no faceted polygon texture projection).
     vec3 dir = normalize(rayDir);
 
-    // Horizon haze profile, identical to AtmosphereSky.cloudHorizonFade(elevation):
-    // fade -> 1 at the horizon and -> 0 above HAZE_END (~24 deg). Below the horizon there
-    // is no horizon haze (only relevant when flying above the cloud slab).
-    float haze = HazePass > 0.5 ? 1.0 : 0.0;
-    float fade = 0.0;
-    if (dir.y > 0.0) {
-        float elevation = asin(clamp(dir.y, 0.0, 1.0));
-        fade = 1.0 - smoothstep(0.0, HAZE_END, elevation);
-    }
-    float profile = haze > 0.5 ? fade : (1.0 - fade);
-    if (profile <= 0.002) {
-        discard;
-    }
-
-    int count = int(SliceCount + 0.5);
-    if (count < 1) {
-        discard;
-    }
-
-    // In 3D mode each compositing layer is a thick slab of 'count' slices (34 blocks / 8 slices
-    // for the main deck, 12 blocks / 5 slices for scud); in 2D mode count = 1 and
-    // SliceSpacing = 0, giving the previous flat plane. For a camera below the slab, lowest
-    // slices are nearest; from above, highest slices are nearest (front-to-back).
-    bool fromAbove = CamPos.y > LayerAltitude;
-    float accumA = 0.0;
-    vec3 accumRGB = vec3(0.0);
-
-    for (int i = 0; i < 10; i++) {
-        if (i >= count) {
-            break;
+    // 2D mode (Video Settings "Snow clouds: 2D"): the accepted flat multi-altitude sheets.
+    // One plane at LayerAltitude per layer, normal pass + horizon-colored haze pass.
+    if (Volume3D < 0.5) {
+        float haze = HazePass > 0.5 ? 1.0 : 0.0;
+        float fade = 0.0;
+        if (dir.y > 0.0) {
+            float elevation = asin(clamp(dir.y, 0.0, 1.0));
+            fade = 1.0 - smoothstep(0.0, HAZE_END, elevation);
         }
-        int slice = fromAbove ? count - 1 - i : i;
-        float t = (float(slice) + 0.5) / float(count);
-        float altitude = LayerAltitude
-                + (float(slice) + 0.5 - 0.5 * float(count)) * SliceSpacing;
-
-        float dy = dir.y;
-        if (abs(dy) < 0.00005) {
-            continue;
+        float profile = haze > 0.5 ? fade : (1.0 - fade);
+        if (profile <= 0.002) {
+            discard;
         }
-        float rayDistance = (altitude - CamPos.y) / dy;
+        if (abs(dir.y) < 0.00005) {
+            discard;
+        }
+        float rayDistance = (LayerAltitude - CamPos.y) / dir.y;
         if (rayDistance <= 0.0) {
-            continue;
+            discard;
         }
-        // Clamp the horizontal projection distance near the horizon like the 2D renderer
-        // did; the horizon haze has already faded/discarded there anyway.
         float distanceForUv = min(rayDistance, MAX_RAY_DISTANCE);
         float worldX = CamPos.x + dir.x * distanceForUv;
         float worldZ = CamPos.z + dir.z * distanceForUv;
-        // Real 3D volume shape: upper slices lean downwind AND slide across the wind, so each
-        // altitude samples visibly different cloud structure instead of stacking the same
-        // silhouette. Both terms vanish in 2D (count == 1).
-        if (count > 1) {
-            float shear = (t - 0.5) * SliceShearBlocks;
-            worldX += WindDirX * shear;
-            worldZ += WindDirZ * shear;
-            float crossWarp = (t - 0.5) * SliceWarpBlocks;
-            worldX += -WindDirZ * crossWarp;
-            worldZ += WindDirX * crossWarp;
+        vec4 tex = texture(Sampler0, cloudUv(worldX, worldZ));
+        float alpha = clamp(tex.a * LayerAlpha * profile, 0.0, 1.0);
+        if (alpha <= 0.001) {
+            discard;
         }
-        float u = (worldX * RotCos - worldZ * RotSin) / TileBlocks + UvOffsetU;
-        float v = (worldX * RotSin + worldZ * RotCos) / TileBlocks + UvOffsetV;
+        vec3 color = haze > 0.5 ? HorizonColor : tex.rgb * CloudColor;
+        fragColor = vec4(color, alpha);
+        return;
+    }
 
-        vec4 tex = texture(Sampler0, vec2(u, v));
+    // 3D mode: ONE continuous sky-wide raymarched cloud volume spanning
+    // [VolumeMinAltitude, VolumeMaxAltitude]. Thin, light wisps and thick, heavy cloud towers
+    // are all part of the same field, with real vertical extent that grows with density.
+    float yMin = VolumeMinAltitude;
+    float yMax = VolumeMaxAltitude;
+    float dy = dir.y;
+    float t0;
+    float t1;
+    if (abs(dy) < 0.00001) {
+        if (CamPos.y < yMin || CamPos.y > yMax) {
+            discard;
+        }
+        t0 = 0.0;
+        t1 = MAX_RAY_DISTANCE;
+    } else {
+        float ta = (yMin - CamPos.y) / dy;
+        float tb = (yMax - CamPos.y) / dy;
+        t0 = max(min(ta, tb), 0.0);
+        t1 = min(max(ta, tb), MAX_RAY_DISTANCE);
+        if (t1 <= t0) {
+            discard;
+        }
+    }
+
+    // Aerial-perspective haze: near the horizon clouds dissolve into the exact sky/fog horizon
+    // color inside this same pass (no separate haze draw or zoomed-out dome pass).
+    float haze = 0.0;
+    if (dir.y > 0.0) {
+        float elevation = asin(clamp(dir.y, 0.0, 1.0));
+        haze = 1.0 - smoothstep(0.0, HAZE_END, elevation);
+    }
+
+    float range = max(yMax - yMin, 1.0);
+    float stepLength = (t1 - t0) / float(VOLUME_STEPS);
+    float accumA = 0.0;
+    vec3 accumRGB = vec3(0.0);
+
+    for (int i = 0; i < VOLUME_STEPS; i++) {
+        float t = t0 + (float(i) + 0.5) * stepLength;
+        float worldX = CamPos.x + dir.x * t;
+        float worldZ = CamPos.z + dir.z * t;
+        float worldY = CamPos.y + dy * t;
+        float heightNorm = clamp((worldY - yMin) / range, 0.0, 1.0);
+
+        // Height-dependent wind shear + cross-wind warp so every altitude samples different
+        // cloud structure (evolving billowing sides) instead of extruding one silhouette.
+        float shear = (heightNorm - 0.5) * VolumeShearBlocks;
+        worldX += WindDirX * shear;
+        worldZ += WindDirZ * shear;
+        float warp = (heightNorm - 0.5) * VolumeWarpBlocks;
+        worldX += -WindDirZ * warp;
+        worldZ += WindDirX * warp;
+
+        vec4 tex = texture(Sampler0, cloudUv(worldX, worldZ));
         if (tex.a <= 0.001) {
             continue;
         }
-        // Rounded 3D volume edges: outer slices require denser texels, carving the variable
-        // overcast alpha and soft fringes into rounded billowing lobes. In 2D mode (count == 1)
-        // the texture alpha is used unchanged.
-        float volumeAlpha = tex.a;
-        if (count > 1) {
-            float edgeThreshold = EDGE_THRESHOLD_CENTER
-                    + EDGE_THRESHOLD_OUTER_DELTA * abs(2.0 * t - 1.0);
-            volumeAlpha = smoothstep(edgeThreshold, EDGE_ALPHA_UPPER, tex.a);
+        float luminance = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+        float shape = smoothstep(SHAPE_ALPHA_LOW, SHAPE_ALPHA_HIGH, clamp(tex.a, 0.0, 1.0))
+                * (SHAPE_RELIEF_FLOOR
+                        + SHAPE_RELIEF_GAIN * smoothstep(RELIEF_LOW, RELIEF_HIGH,
+                                clamp(luminance, 0.0, 1.0)));
+        if (shape <= 0.0005) {
+            continue;
         }
 
-        // Broad square-root bell vertical opacity profile (CloudVolume.sliceWeight): soft slab
-        // edges with real silhouette mass in the outer slices and a dense cloud core. For
-        // count == 1, t = 0.5 and WeightNorm == 1 so this is exactly the flat sheet alpha.
-        float sliceWeight = sqrt(max(sin(PI * t), 0.0)) * WeightNorm;
-        float alpha = clamp(volumeAlpha * LayerAlpha * sliceWeight * profile, 0.0, 1.0);
+        // Thin locations are short, light cloud near the middle altitude; dense bright cores
+        // grow much thicker, extending both downward and upward (real height increases).
+        float base = yMin + (BASE_FRACTION_HIGH - BASE_SHAPE_DROP_FRACTION * shape) * range;
+        float thickness = (THICKNESS_MIN_FRACTION
+                + THICKNESS_SHAPE_FRACTION * shape) * range;
+        float top = base + thickness;
+        if (worldY < base || worldY > top) {
+            continue;
+        }
+        float hfrac = clamp((worldY - base) / max(thickness, 1.0), 0.0, 1.0);
+        float profile = smoothstep(0.0, PROFILE_BOTTOM_RISE, hfrac)
+                * (1.0 - smoothstep(PROFILE_TOP_FALL_START, 1.0, hfrac));
+        if (profile <= 0.001) {
+            continue;
+        }
+
+        float density = clamp(tex.a, 0.0, 1.0) * shape * profile;
+        float opticalDepth = density * stepLength * EXTINCTION_PER_BLOCK
+                * clamp(LayerAlpha, 0.0, 1.0);
+        float alpha = 1.0 - exp(-opticalDepth);
         if (alpha <= 0.0005) {
             continue;
         }
 
-        vec3 sliceColor;
-        if (haze > 0.5) {
-            // Aerial-perspective haze pass: the mask texture's coverage in horizon color.
-            sliceColor = HorizonColor;
-        } else {
-            // Vertical volume lighting: lower slices shaded with a cool blue-grey underside
-            // tint, upper slices bright white. Disabled for a single 2D slice so its color
-            // matches the flat pass exactly.
-            float shade = 1.0;
-            vec3 sliceTint = vec3(1.0);
-            if (count > 1) {
-                shade = mix(0.78, 1.0, t);
-                sliceTint = mix(vec3(0.82, 0.88, 0.97), vec3(1.0), t);
-            }
-            sliceColor = tex.rgb * CloudColor * sliceTint * shade;
-        }
+        float shade = SHADE_BOTTOM
+                + (SHADE_TOP - SHADE_BOTTOM) * clamp(hfrac * SHADE_RAMP, 0.0, 1.0);
+        vec3 tint = mix(UNDERSIDE_TINT, vec3(1.0), hfrac);
+        vec3 sampleColor = tex.rgb * CloudColor * tint * shade;
 
-        // Front-to-back compositing of this pixel's volume slices into one blend result.
-        accumRGB += (1.0 - accumA) * alpha * sliceColor;
+        accumRGB += (1.0 - accumA) * alpha * sampleColor;
         accumA += (1.0 - accumA) * alpha;
-        if (accumA >= 0.997) {
+        if (accumA >= 0.995) {
             break;
         }
     }
@@ -152,6 +196,8 @@ void main() {
     if (accumA <= 0.001) {
         discard;
     }
-    // Unpremultiplied color + total alpha for normal alpha blending over the scene.
-    fragColor = vec4(accumRGB / accumA, accumA);
+    // Unpremultiplied color + total alpha for normal alpha blending over the terrain/sky.
+    vec3 cloudRGB = accumRGB / max(accumA, 0.0001);
+    cloudRGB = mix(cloudRGB, HorizonColor, haze);
+    fragColor = vec4(cloudRGB, clamp(accumA, 0.0, 1.0));
 }
