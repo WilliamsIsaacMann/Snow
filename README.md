@@ -895,8 +895,10 @@ Round 25 replaces the small multi-scale pebbles with huge coherent cloud masses 
   distinct UV offsets, alpha scales **0.50 / 0.68 / 0.90** and drift scales 1.20 / 0.86 /
   1.00. High clouds are a thinner far veil, low clouds are nearer and heavier - overlapping
   cloud masses visibly live at different depths and shift with parallax when moving. Scud
-  base 166 (layers at 180 and 166 blocks, tiles 1300/800, 12-block slabs). No small texture
-  pattern repeats across the largest 3400-block tile (dome radius max 3072).
+  base 166 (layers at 180 and 166 blocks, tiles 1300/800, 12-block slabs). The reachable
+  cloud dome radius is `min(3072, 0.92 * renderDistanceChunks * 64)` = **1884 blocks at 32
+  chunks**, smaller than both the 3400 and 2200 tiles, so the far and middle decks never
+  repeat inside the visible dome (the nearer 1400 tile repeats but is mixed with those two).
 - **Thicker, warped, visibly shaped 3D volumes (`CloudVolume` + `clouds.fsh`):** deck slabs
   are now **34 blocks thick with 8 slices** (was 16/5), scud **12 blocks / 5 slices** (was
   8/4). Slice weights use a broad square-root bell `sqrt(sin(pi*t))` (weight scales 1.55 /
@@ -910,6 +912,18 @@ Round 25 replaces the small multi-scale pebbles with huge coherent cloud masses 
   vec3(1.0), t)`. 2D mode (`count == 1`) skips shear, warp, rounding and tint and remains
   the exact flat multi-altitude sheet; legacy CPU fallback and normal alpha blend in
   `clouds.json` are unchanged.
+- **Preview / simulation evidence:** regenerated with
+  `python3 tools/make_cloud_textures.py --preview /tmp/snow-r25/actual_preview` on 2026-12-31
+  (outputs: clear `alpha>0.1=0.23 mean=0.17 rgbVis=0.929`; stratus `0.50/0.44/0.899`;
+  medium `1.00/0.78/0.893`; heavy `1.00/0.73/0.784`; blizzard `1.00/0.81/0.572`; scud
+  `0.24/0.21/0.746`; 12 PNG/mask files written). Sheet previews (`/tmp/snow-r25/final_sheet.png`)
+  show large smooth cumulus/stratus masses with strong sunlit tops and shaded bases, broad
+  rolling overcast billows and no pebble grid. A Python perspective simulator
+  (`/tmp/snow-r25/persp_final.py`) uses the exact shipped Round-25 textures and constants
+  (8 slices / 34 blocks, scud 5/12, sqrt bell, shear 28/12, warp 34/14, edge 0.06/0.42,
+  shade 0.78, layers 282/240/200 + scud 180/166, tiles 3400/2200/1400) to sanity-check
+  layered depth/coverage before commit; like Round 24, CI has no GL context, so the final 3D
+  look is confirmed by the user's in-game retest.
 - **Tests / CI:** `CloudVolumeTest` now checks the broad sqrt bell (outer slice mass), the
   new thickness/slice counts and `sliceWarpBlocks` (zero in 2D); `CloudShaderSyncTest`
   guards the new GLSL constants, sqrt weight expression, cross-wind warp code and the
@@ -930,6 +944,18 @@ Round 25 replaces the small multi-scale pebbles with huge coherent cloud masses 
   for `sliceCountDeck=8 sliceCountScud=5 sliceShearDeck=28.0 sliceWarpDeck=34.0
   roundedVolumeEdges=true deckThicknessBlocks=34.0`, `deckAltitudes=[282.0, 240.0, 200.0]`,
   `cloudMode=THREE_D`, no `snow:clouds shader/dome unavailable`, no `Mixin apply failed`.
+
+**Reference basis (Round 25):** the Round-23/24 primary sources remain NOAA NESDIS cloud
+types, the WMO International Cloud Atlas, NASA Earth Observatory's "Clouds Hover Over the
+Alaska Peninsula" (2025-04-14) and Guerrilla Games' "The Real-Time Volumetric Cloudscapes of
+Horizon Zero Dawn" (13 May 2015, article page re-read 2026-12-31), which describes a
+volumetric cloud shader that models, animates and lights thick billowy cumulus with
+directable shapes. Round 25's per-height shape evolution (wind shear + cross-wind slice
+warp), broad square-root slice weighting and outer-slice alpha erosion follow that
+volumetric shape/erosion idea, adapted to this sliced-sheet shader and tuned with local
+Python previews/statistics; the specific constants (34/14 warp blocks, 0.06/0.42 edge
+thresholds, 34-block slabs, sqrt bell) are our own tuned choices rather than copied values
+from the article.
 
 ## Logging (mandatory convention)
 

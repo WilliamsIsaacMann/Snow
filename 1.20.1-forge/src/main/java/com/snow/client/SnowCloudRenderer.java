@@ -58,12 +58,12 @@ import java.util.List;
  * through {@link SnowClientConfig}. In <b>3D mode</b> every compositing layer is a thick
  * vertical volume slab ({@link CloudVolume}: 8 slices across 34 blocks for the main deck,
  * 5 slices across 12 blocks for scud); the registered {@code snow:clouds} fragment shader
- * intersects each pixel's view ray with all stacked slice planes, applies a bell-shaped
- * broad vertical opacity profile, wind shear plus cross-wind slice warp, rounded edge alpha
- * carving and per-slice shading (bottom slightly shaded, top bright white), compositing them
- * into one billowing 3D cloud volume per pixel. In <b>2D mode</b> the
- * same shader uses one slice at the layer's own altitude and reproduces the previous flat
- * multi-altitude 2D cloud planes. Both modes share the smooth sheets, drift and weather
+ * intersects each pixel's view ray with all stacked slice planes, applies a broad
+ * bell-shaped vertical opacity profile, wind shear plus cross-wind slice warp, rounded edge
+ * alpha carving and per-slice shading (bottom slightly shaded, top bright white), compositing
+ * them into one billowing 3D cloud volume per pixel. In <b>2D mode</b> the same shader uses
+ * one slice at the layer's own altitude and reproduces the previous flat multi-altitude 2D
+ * cloud planes. Both modes share the smooth sheets, drift and weather
  * crossfades. While clouds are held in the sky they keep real vertical depth and parallax
  * when moving/flying, and every UV is computed per fragment on a static unit-direction dome
  * VBO - no per-frame CPU vertex generation, no coarse polygon UV projection, so edges stay
@@ -71,10 +71,12 @@ import java.util.List;
  *
  * <p><b>Real cloud structure, no repeating grid and no random crosshatch:</b> every cloud sheet
  * is wind-structured along its texture U axis. The renderer composites three copies of each
- * sheet at different world tile scales (3180, 1860 and 1080 blocks), slightly different
- * rotations around the shared wind heading, different altitudes and different UV offsets; the
- * dome radius (max 3072 blocks) is smaller than the largest tile, so no repeating grid
- * appears. The scud uses its own two-layer composite.</p>
+ * sheet at different world tile scales (3400, 2200 and 1400 blocks), different rotations,
+ * different altitudes (centres 282, 240 and 200 blocks, 34-block slabs) and different UV
+ * offsets. The reachable dome radius is min(3072, 0.92 * renderDistanceChunks * 64) = 1884
+ * blocks at 32 chunks, smaller than both the 3400 and 2200 tiles, so the far and middle decks
+ * never repeat inside the visible dome (the nearer 1400 tile repeats but is mixed with those
+ * two). The scud uses its own two-layer composite at 180 and 166 blocks.</p>
  *
  * <p><b>Phase-continuous, gentle drift:</b> cloud travel is accumulated incrementally through
  * {@link CloudDrift} (real tick delta times current speed) instead of multiplying absolute
