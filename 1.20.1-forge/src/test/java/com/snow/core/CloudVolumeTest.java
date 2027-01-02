@@ -1,5 +1,6 @@
 package com.snow.core;
 
+import com.snow.core.CloudVolume.CloudPreset;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
