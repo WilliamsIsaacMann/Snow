@@ -1038,6 +1038,115 @@ teh lag"*.
   terrain/entities/particles, and high `outsideRenderLevel` at HUD/swap/GPU wait - the profiler
   report will identify which one to optimize next if lag remains.
 
+### Round 27 - realistic volumetric winter clouds from a researched cloud simulator (Cloudscape / Nubis port, 2027-01-02)
+
+User request: *"i want to work on its clouds. Currently the clouds feel too smooth and
+unrealistic, i want you to research online to find the most realistic winter cloud or cloud
+simulator, and use its code or logic or visuals to make ours more correct and well looking"*.
+
+- **Research and source choice:** compared the open-source volumetric cloud projects and
+  picked **Fishypants/cloudscape** (MIT, (c) 2026 Michael Cook, commit
+  `3bd765e12016e016c66c17efe46278ca639da3a3`, https://github.com/Fishypants/cloudscape) as
+  the primary source: a WebGL2 volumetric sky simulator implementing the Schneider / Nubis
+  (Horizon Zero Dawn) cloud model with baked 3D Perlin-Worley + Alligator noise, a weather
+  map, curl turbulence and multi-scatter lighting. **SebLague/Clouds** (MIT, (c) 2019
+  Sebastian Lague, commit `fcc997c40d36c7bedf95a294cd2136b8c5127009`,
+  https://github.com/SebLague/Clouds) was used as the corroborating primary reference for
+  the same noise/erosion/light-march recipes. Rejected: Inigo Quilez's Shadertoy clouds
+  (CC BY-NC-SA, non-commercial), Better Clouds (MPL-2.0, blocky look), the Nubis asset pack
+  (no license). Attribution and full MIT texts: `THIRD_PARTY_NOTICES.md` (also packaged in
+  the jar root). Algorithms were reimplemented in Python/Java/GLSL for 1.20.1 Forge; no
+  Cloudscape/SebLague source file is copied verbatim.
+- **Baked 3D cloud noise (`tools/make_cloud_textures.py`, deterministic):**
+  `clouds_shape3d.png` **1536x1408** (12x11 atlas of 128x128 slices = 128³ RGBA: R
+  Perlin-Worley, G/B/A three Worley FBM octaves), `clouds_detail3d.png` **512x512** (8x8
+  atlas of 64x64 slices = 64³ RGBA Alligator cell detail), `clouds_weather.png` **512x512**
+  (R weather coverage clumps, G cloud-type jitter centered on 0.5, B unused) and
+  `clouds_curl.png` **128x128** (horizontal/vertical curl noise signed around 0.5, decoded
+  `rgb*2-1`). Re-running with `--skip-legacy` reproduces identical sha256 hashes
+  (`4055d45c...` shape, `00601e67...` detail, `6b760200...` weather, `88695e02...` curl).
+  The accepted 2D tier sheets are untouched.
+- **True 3D volume in default 3D mode (`CloudVolume` + `clouds.fsh`):** the round-26
+  single-sheet alpha/relief `shape` hack is gone. The whole deck `158..298` blocks is one
+  continuous raymarched volume (optional low scud volume `132..210` during heavy/blizzard)
+  with 3D noise: weather coverage remap (`threshold = 1 - coverage*1.3`, smoothness 0.45),
+  cloud type 0 stratus -> 0.5 stratocumulus -> 1 cumulus vertical profiles, cloud type
+  jitter from the weather G channel, Perlin-Worley base (`remap(shapeR, fbm-1, 1, 0, 1)`,
+  FBM weights 0.625/0.25/0.125), coverage shrink toward the cloud top, two-stage Alligator
+  detail erosion (mid 0.11 + fine 0.78, ~0.11 threshold skip, wispy near base via
+  `h*8` flip, billowy above), curl turbulence warp (tier turbulence, 0.7 fade with height),
+  sharpness ramp (width 1.0 -> 0.03, cut 0.05) and density cut 0.002.
+- **Minecraft-calibrated geometry and extinction:** horizontal noise tiles follow
+  Cloudscape's km-to-blocks 1:1 (shape 2000, mid 1400, fine 380, weather 3000, curl 1200;
+  scud shape 1100, mid 650, fine 220, curl 800) while vertical tiles are compressed for the
+  140-block lid (shape 240, mid 170, fine 52; scud 180/120/40). Extinction is calibrated so
+  the thinner lid keeps Cloudscape's vertical optical depth:
+  `sigma = 45 * density * 2.9 / rangeBlocks` (deck range 140; e.g. snow density 0.20 ->
+  0.1864/block, blizzard 0.28 -> 0.261/block; scud range 78). Shear 28/14 blocks, curl warp
+  70/18 deck and 45/12 scud.
+- **Lighting (Cloudscape/Nubis recipe):** dual-lobe Henyey-Greenstein phase (g 0.82 forward
+  + -0.25 back, forward mix 0.72; octave scales 1.0/0.5/0.25), three-octave multi-scatter
+  Beer (weights 1/0.5/0.25, extinction scales 1/0.5/0.25), directional powder
+  (`0.6*clamp(0.5-0.5*cos)+0.2`, `1-exp(-sE*0.15)`), Nubis crease in-scatter (density-depth
+  + height powers, crease strength per tier) applied to both sun and ambient light,
+  ambient top `cloudTint*brightness*0.90` / bottom `*(0.47,0.50,0.55)` and sun
+  `cloudTint*brightness*0.42`. Up to 32 primary steps (adaptive 0.5..1 over 2400 blocks,
+  interleaved gradient noise jitter, 2x empty-space skip, early-out below 0.01
+  transmittance), 4 light-march steps (start 9 blocks, growth 1.9; detail erosion for the
+  first two steps, base shape after). Horizon haze merges into the same fragment pass.
+- **Weather tier presets (`CloudVolume.CLEAR/SNOW/MEDIUM/HEAVY/BLIZZARD/SCUD`), interpolated in
+  place across transitions:** CLEAR (.52/.68/.19/.52/.85/.78/1.00/.85), SNOW
+  (.58/.45/.20/.46/.85/.82/.98/.85), MEDIUM (.80/.16/.12/.38/.65/.72/.94/.78), HEAVY
+  (.93/.30/.24/.42/.80/.86/.82/.80), BLIZZARD (1.00/.34/.28/.50/1.00/.90/.68/.85), SCUD
+  (.60/.45/.20/.62/1.00/.80/.72/.90) = coverage/cloudType/density/erosion/turbulence/crease/
+  brightness/sharpness. Scud coverage fades in from harshness 0.50 to 0.95. CPU simulator
+  (view distance 30 chunks) confirms calm clear 0.31 / snow 0.46 / medium 0.87 / heavy 0.90 /
+  blizzard 0.90 mean opacity and luminance ordering clear > snow > medium > heavy > blizzard,
+  with detail contrast rising through the storm tiers.
+- **GPU 3D texture upload and sampler binding (`client/CloudNoiseTextures`):** slices each PNG
+  atlas into a direct `ByteBuffer` via `NativeImage.getRedOrLuminance/...`, uploads
+  `GL_TEXTURE_3D` RGBA8 with `GL12.glTexImage3D` + `GL30.glGenerateMipmap`
+  (`LINEAR_MIPMAP_LINEAR`, `REPEAT` on S/T/R) to 128³ and 64³. **1.20.1 gotcha:** JSON
+  sampler entries are bound by `ShaderInstance.apply()` through `RenderSystem.bindTexture`
+  (`GL_TEXTURE_2D` only), so `NoiseShape`/`NoiseDetail` are deliberately NOT in `clouds.json`;
+  `CloudNoiseTextures.bind(shader)` calls `shader.apply()`, sets the `sampler3D` uniforms to
+  texture units **2** and **3** with `GL20.glUniform1i`, binds the 3D textures on units 2/3
+  with `GL12.GL_TEXTURE_3D` and restores active unit 0. `Sampler0` = weather map, `Sampler1`
+  = curl map via the normal JSON samplers. Failures log once and fall back to the accepted 2D
+  sheet path. Mip LOD biases per volume come from `pixelAngle = 2*tan(fovY/2)/screenHeight`
+  (`CloudVolume.lodBias`), so distant clouds stay smooth and close clouds keep crisp detail.
+- **Renderer (`SnowCloudRenderer`):** `drawDeckVolume3D` replaces the round-26 slab draw,
+  sets every new uniform, binds weather/curl and draws one static dome VBO per deck (plus
+  optional scud); `CloudVolume.presetFor(harshness, fairWeather)` morphs clumps in place.
+  The activation log now reports `cloudGeometry=3D_PERLIN_WORLEY_VOLUME` with preset/noise/
+  tile/step/lighting details; `CloudNoiseTextures` logs `[snow] 3D cloud noise volumes
+  uploaded` and `[snow] 3D cloud samplers configured on snow:clouds`.
+- **2D mode and legacy fallback unchanged:** Video Settings `Snow clouds: 3D / 2D` (persisted
+  in `config/snow-client.json`) still switches to `Volume3D < 0.5` flat multi-altitude sheets
+  with the exact accepted normal + haze mask passes, and the legacy CPU flat-plane path and
+  normal alpha blend in `clouds.json` remain intact.
+- **Tests:** `CloudVolumeTest` (12 tests: render mode, ranges/tiles, weather coverage/type,
+  profiles, Perlin-Worley + coverage, two-stage erosion/sharpen, extinction/Beer step,
+  adaptive steps/LOD, dual-lobe phase/multi-scatter Beer/powder, crease in-scatter, preset
+  interpolation, scud fade), `CloudShaderSyncTest` (3 tests: every GLSL constant matches
+  `CloudVolume`, 3D helper/march/lighting structure + untouched 2D branch, JSON uniforms and
+  exactly two 2D samplers with no `NoiseShape`/`NoiseDetail`), and new
+  `CloudNoiseAssetsTest` (7 tests: PNG dimensions/channel statistics/atlas slices for shape,
+  detail, weather and curl maps, accepted 2D sheets present, `CloudNoiseTextures` upload and
+  manual sampler-3D binding source guards, renderer 3D/2D/fallback guards).
+- **Verification:** CI run pending - see the follow-up commit for the green run, jar sha256,
+  jar entry checks and Prism install.
+  PENDING USER RETEST: in a Snow world with default 3D mode the sky should show thick, ragged,
+  multi-height winter clouds with crisp billowy tops, dark bases/creases and soft sunlit
+  edges instead of one smooth sheet; `/snowweather` transitions should morph the same cloud
+  mass smoothly; Video Settings 2D toggle and normal overworlds must stay as before. Check
+  `latest.log` for `[snow] 3D cloud noise volumes uploaded`, `[snow] 3D cloud samplers
+  configured on snow:clouds` and `realistic cloud deck active ... cloudGeometry=
+  3D_PERLIN_WORLEY_VOLUME skyWideVolumetric=true noiseModel=PERLIN_WORLEY_SHAPE_128+
+  ALLIGATOR_DETAIL_64 ...`; a `[snow] 3D cloud noise volumes/shader unavailable - falling
+  back to the accepted 2D cloud sheet path` warning means the 3D upload/binding failed (send
+  the log) and the clouds would remain the old 2D sheets.
+
 ## Logging (mandatory convention)
 
 Logging is how this project is debugged - the agent cannot run the game, so the log is the

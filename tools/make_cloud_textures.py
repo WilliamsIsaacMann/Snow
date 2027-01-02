@@ -1,16 +1,30 @@
 #!/usr/bin/env python3
-"""Generates the realistic Alaska-inspired weather cloud deck textures for Snow worlds.
+"""Generates the realistic winter cloud textures for Snow worlds.
 
-Six tileable RGBA cloud layers drive the in-game cloud decks (see SnowCloudRenderer):
-``clouds_clear.png`` (sparse fair-weather cumulus banks), ``clouds_stratus.png`` (broken
-light-snow stratocumulus), ``clouds_medium.png`` (layered altocumulus/altostratus veil),
-``clouds_heavy.png`` (thick nimbostratus deck), ``clouds_blizzard.png`` (darker
-wind-streaked storm deck) and ``clouds_scud.png`` (low ragged pannus shreds). Each sheet
-also gets a white-RGB ``*_mask.png`` twin carrying ONLY the coverage alpha: the renderer uses
-that mask for the aerial-perspective haze toward the horizon so distant clouds dissolve into
-the exact horizon/fog color without a cloud-free band.
+Round 27 adds true 3D volumetric noise for the default 3D cloud mode, adapted from the
+MIT-licensed volumetric sky simulator **Cloudscape** by Michael Cook
+(https://github.com/Fishypants/cloudscape, commit
+3bd765e12016e016c66c17efe46278ca639da3a3), which follows Guerrilla Games / Andrew Schneider's
+Nubis / Horizon Zero Dawn volumetric cloud work:
 
-Morphology (round 25 - after round-24 clouds read as small, repetitive/patterny and not 3D):
+* ``clouds_shape3d.png`` - 128^3 RGBA Perlin-Worley shape volume as a 12x11 atlas of
+  128x128 slices (1536x1408): R Perlin-Worley, GBA three Worley FBM octave bands.
+  It is generated with the exact hash/Perlin/Worley formulas of Cloudscape's ``FS_SHAPE``.
+* ``clouds_detail3d.png`` - 64^3 RGBA Alligator cell-noise detail volume as an 8x8 atlas
+  of 64x64 slices (512x512), matching Cloudscape's ``FS_DETAIL`` (Alligator detail).
+* ``clouds_weather.png`` - 512x512 2D weather map: R coverage, G cloud-type variation
+  (Cloudscape ``FS_WEATHER``).
+* ``clouds_curl.png`` - 128x128 2D signed curl-noise map used for turbulence warping
+  (Cloudscape ``FS_CURL``; signed values stored as 0.5 + 0.5 * x).
+
+The shader (``clouds.fsh``) and ``CloudVolume`` mirror these formulas; CI has no GL context,
+so tests read the PNG dimensions and the shader/Java constants.
+
+Six tileable 2D RGBA cloud sheets plus white-RGB ``*_mask.png`` twins remain for the accepted
+2D flat-sheet mode and legacy CPU fallback: ``clouds_clear.png``, ``clouds_stratus.png``,
+``clouds_medium.png``, ``clouds_heavy.png``, ``clouds_blizzard.png`` and ``clouds_scud.png``.
+
+Legacy 2D sheet morphology (round 25):
 
 * Large coherent cloud masses only: the fine 23x17 / 46x34 cellular pebbles and 30..80
   frequency grain from round 24 are GONE. Cloud structure comes from broad wind-stretched
@@ -373,6 +387,222 @@ def scud(n: int = SIZE) -> Image.Image:
         erosion=0.040)
 
 
+# ---------------------------------------------------------------------------------------
+# Round 27: true 3D volumetric cloud noise (Cloudscape / Nubis-style), deterministic bake.
+#
+# These functions are bit-faithful translations of the hash/Perlin/Worley/Alligator
+# generators in Cloudscape's index.html (MIT, Copyright (c) 2026 Michael Cook):
+# pcg3d -> hash33, perlinP, worleyP, alligatorP, FS_SHAPE, FS_DETAIL, FS_WEATHER, FS_CURL.
+# ---------------------------------------------------------------------------------------
+
+SHAPE_3D_RESOLUTION = 128
+DETAIL_3D_RESOLUTION = 64
+WEATHER_MAP_RESOLUTION = 512
+CURL_MAP_RESOLUTION = 128
+_WORLEY_OFFSETS = np.array(
+    [(x, y, z) for z in (-1, 0, 1) for y in (-1, 0, 1) for x in (-1, 0, 1)],
+    dtype=np.float64)
+
+
+def _hash33(cells: np.ndarray) -> np.ndarray:
+    """Cloudscape pcg3d hash: uint32 cells -> floats in [0, 1] and unit normals."""
+    with np.errstate(over="ignore"):
+        v = np.asarray(cells, dtype=np.int64).astype(np.uint32)
+        v = v + np.uint32(4096)
+        v = v * np.uint32(1664525) + np.uint32(1013904223)
+        vx = v[..., 0].copy()
+        vy = v[..., 1].copy()
+        vz = v[..., 2].copy()
+        vx = vx + vy * vz
+        vy = vy + vz * vx
+        vz = vz + vx * vy
+        vx = vx ^ (vx >> np.uint32(16))
+        vy = vy ^ (vy >> np.uint32(16))
+        vz = vz ^ (vz >> np.uint32(16))
+        vx = vx + vy * vz
+        vy = vy + vz * vx
+        vz = vz + vx * vy
+    return np.stack([vx, vy, vz], axis=-1).astype(np.float64) * (1.0 / 4294967295.0)
+
+
+def _perlin_p(points: np.ndarray, period: float) -> np.ndarray:
+    """Periodic gradient noise exactly as Cloudscape's perlinP(vec3 p, float per)."""
+    base = np.floor(points)
+    frac = points - base
+    fade = frac * frac * frac * (frac * (frac * 6.0 - 15.0) + 10.0)
+
+    def corner(offset):
+        wrapped = np.mod(base + np.array(offset, dtype=np.float64), period)
+        gradient = _hash33(wrapped) * 2.0 - 1.0
+        return np.sum(gradient * (frac - np.array(offset, dtype=np.float64)), axis=-1)
+
+    n000 = corner((0, 0, 0))
+    n100 = corner((1, 0, 0))
+    n010 = corner((0, 1, 0))
+    n110 = corner((1, 1, 0))
+    n001 = corner((0, 0, 1))
+    n101 = corner((1, 0, 1))
+    n011 = corner((0, 1, 1))
+    n111 = corner((1, 1, 1))
+    ux, uy, uz = fade[:, 0], fade[:, 1], fade[:, 2]
+
+    def mix(a, b, t):
+        return a + (b - a) * t
+
+    return mix(
+        mix(mix(n000, n100, ux), mix(n010, n110, ux), uy),
+        mix(mix(n001, n101, ux), mix(n011, n111, ux), uy),
+        uz)
+
+
+def _worley_p(points: np.ndarray, period: float) -> np.ndarray:
+    """Periodic Worley noise: 1 - nearest feature-point distance (Cloudscape worleyP)."""
+    cells = np.floor(points)
+    frac = points - cells
+    nearest = np.full(points.shape[0], 1.0e9)
+    for offset in _WORLEY_OFFSETS:
+        wrapped = np.mod(cells + offset, period)
+        delta = offset + _hash33(wrapped) - frac
+        nearest = np.minimum(nearest, np.sum(delta * delta, axis=-1))
+    return 1.0 - np.sqrt(nearest)
+
+
+def _alligator_p(points: np.ndarray, period: float) -> np.ndarray:
+    """Rounded alligator cell bumps (Cloudscape alligatorP / Nubis detail cells)."""
+    cells = np.floor(points)
+    frac = points - cells
+    bumps = np.zeros(points.shape[0])
+    for offset in _WORLEY_OFFSETS:
+        wrapped = np.mod(cells + offset, period)
+        center = _hash33(wrapped)
+        shape = _hash33(wrapped + 131.0)
+        radius = 0.75 + (1.35 - 0.75) * shape[:, 0]
+        amplitude = 0.45 + (1.0 - 0.45) * shape[:, 1]
+        delta = offset + center - frac
+        distance = np.clip(np.sum(delta * delta, axis=-1) / (radius * radius), 0.0, 1.0)
+        bumps = np.maximum(
+            bumps,
+            amplitude * np.sqrt(1.0 - distance) * (1.0 - distance * 0.35))
+    return bumps
+
+
+def _saturate(x: np.ndarray) -> np.ndarray:
+    return np.clip(x, 0.0, 1.0)
+
+
+def _shape_volume(n: int = SHAPE_3D_RESOLUTION, z_chunk: int = 4) -> np.ndarray:
+    """128^3 Perlin-Worley shape volume, channels matching cloudscape FS_SHAPE."""
+    volume = np.zeros((n, n, n, 4), dtype=np.uint8)
+    axis = (np.arange(n) + 0.5) / n
+    for z0 in range(0, n, z_chunk):
+        z1 = min(n, z0 + z_chunk)
+        zz, yy, xx = np.meshgrid(axis[z0:z1], axis, axis, indexing="ij")
+        points = np.stack([xx.ravel(), yy.ravel(), zz.ravel()], axis=-1)
+        perlin = (_perlin_p(points * 4.0, 4.0)
+                  + 0.5 * _perlin_p(points * 8.0, 8.0)
+                  + 0.25 * _perlin_p(points * 16.0, 16.0))
+        perlin = _saturate(perlin / 1.75 * 1.4 + 0.5)
+        w4 = _worley_p(points * 4.0, 4.0)
+        w8 = _worley_p(points * 8.0, 8.0)
+        w16 = _worley_p(points * 16.0, 16.0)
+        w32 = _worley_p(points * 32.0, 32.0)
+        w64 = _worley_p(points * 64.0, 64.0)
+        worley_low = w4 * 0.625 + w8 * 0.25 + w16 * 0.125
+        perlin_worley = worley_low + (perlin - 0.0) / 1.0 * (1.0 - worley_low)
+        channels = np.stack([
+            perlin_worley,
+            worley_low,
+            w8 * 0.625 + w16 * 0.25 + w32 * 0.125,
+            w16 * 0.625 + w32 * 0.25 + w64 * 0.125,
+        ], axis=-1)
+        volume[z0:z1] = np.clip(
+            np.rint(channels.reshape(z1 - z0, n, n, 4) * 255.0), 0, 255).astype(np.uint8)
+    return volume
+
+
+def _detail_volume(n: int = DETAIL_3D_RESOLUTION) -> np.ndarray:
+    """64^3 Alligator detail volume, channels matching cloudscape FS_DETAIL."""
+    axis = (np.arange(n) + 0.5) / n
+    zz, yy, xx = np.meshgrid(axis, axis, axis, indexing="ij")
+    points = np.stack([xx.ravel(), yy.ravel(), zz.ravel()], axis=-1)
+    w4 = _alligator_p(points * 4.0, 4.0)
+    w8 = _alligator_p(points * 8.0, 8.0)
+    w16 = _alligator_p(points * 16.0, 16.0)
+    w32 = _alligator_p(points * 32.0, 32.0)
+    channels = np.stack([
+        w4 * 0.625 + w8 * 0.25 + w16 * 0.125,
+        w8 * 0.625 + w16 * 0.25 + w32 * 0.125,
+        w16 * 0.75 + w32 * 0.25,
+        np.ones_like(w4),
+    ], axis=-1)
+    return np.clip(
+        np.rint(channels.reshape(n, n, n, 4) * 255.0), 0, 255).astype(np.uint8)
+
+
+def _weather_map(n: int = WEATHER_MAP_RESOLUTION) -> np.ndarray:
+    """512x512 weather map: R coverage, G cloud type (cloudscape FS_WEATHER)."""
+    axis = (np.arange(n) + 0.5) / n
+    yy, xx = np.meshgrid(axis, axis, indexing="ij")
+    points = np.stack([xx.ravel(), yy.ravel(), np.full(xx.size, 0.21)], axis=-1)
+    value = (_perlin_p(points * 3.0, 3.0)
+             + 0.5 * _perlin_p(points * 6.0, 6.0)
+             + 0.25 * _perlin_p(points * 12.0, 12.0)
+             + 0.125 * _perlin_p(points * 24.0, 24.0)
+             + 0.0625 * _perlin_p(points * 48.0, 48.0))
+    value = _saturate(value / 1.94 * 1.3 + 0.5)
+    wl = _worley_p(points * 12.0, 12.0)
+    wh = _worley_p(points * 24.0, 24.0)
+    coverage = _saturate(value * 0.6 + (wl * 0.55 + wh * 0.45) * 0.7 - 0.15)
+    kind = _saturate(0.5 + _perlin_p(points * 2.0 + 0.37, 2.0) * 0.9)
+    channels = np.stack(
+        [coverage, kind, np.zeros_like(coverage), np.ones_like(coverage)], axis=-1)
+    return np.clip(
+        np.rint(channels.reshape(n, n, 4) * 255.0), 0, 255).astype(np.uint8)
+
+
+def _curl_map(n: int = CURL_MAP_RESOLUTION) -> np.ndarray:
+    """128x128 curl-noise map; signed values stored as 0.5 + 0.5 * x."""
+    axis = (np.arange(n) + 0.5) / n
+    yy, xx = np.meshgrid(axis, axis, indexing="ij")
+
+    def potential(qx, qy, seed):
+        points = np.stack(
+            [qx.ravel(), qy.ravel(), np.full(qx.size, seed + 0.37)], axis=-1)
+        return (_perlin_p(points * 4.0, 4.0)
+                + 0.5 * _perlin_p(points * 8.0, 8.0)
+                + 0.25 * _perlin_p(points * 16.0, 16.0))
+
+    eps = 0.5 / n
+    dx = (potential(xx + eps, yy, 0.0) - potential(xx - eps, yy, 0.0)) / (2.0 * eps)
+    dy = (potential(xx, yy + eps, 0.0) - potential(xx, yy - eps, 0.0)) / (2.0 * eps)
+    curl_x = dy / 8.0
+    curl_y = -dx / 8.0
+    base = potential(xx, yy, 0.0)
+    signed = np.stack([
+        np.clip(curl_x, -1.0, 1.0),
+        np.clip(base * 1.4, -1.0, 1.0) * 0.5,
+        np.clip(curl_y, -1.0, 1.0),
+        np.ones_like(curl_x),
+    ], axis=-1).reshape(n, n, 4)
+    encoded = signed.copy()
+    encoded[..., :3] = 0.5 + 0.5 * encoded[..., :3]
+    return np.clip(np.rint(encoded * 255.0), 0, 255).astype(np.uint8)
+
+
+def _save_volume_atlas(volume: np.ndarray) -> Image.Image:
+    """Packs [z, y, x, rgba] slices into a column-major atlas (row-major tile grid)."""
+    depth, size = volume.shape[0], volume.shape[1]
+    columns = int(np.ceil(np.sqrt(depth)))
+    rows = int(np.ceil(depth / columns))
+    atlas = np.zeros((rows * size, columns * size, 4), dtype=np.uint8)
+    for slice_index in range(depth):
+        tile_row = slice_index // columns
+        tile_col = slice_index % columns
+        atlas[tile_row * size:(tile_row + 1) * size,
+              tile_col * size:(tile_col + 1) * size, :] = volume[slice_index]
+    return Image.fromarray(atlas, "RGBA")
+
+
 CLOUDS = {
     "clouds_stratus.png": stratocumulus,
     "clouds_clear.png": clear_sky_clouds,
@@ -383,14 +613,53 @@ CLOUDS = {
 }
 
 
+def _write_rgba(path: Path, array: np.ndarray) -> None:
+    image = Image.fromarray(array, "RGBA")
+    image.save(path, optimize=True)
+    alpha = array[:, :, 3].astype(np.float32) / 255.0
+    rgb = array[:, :, :3].astype(np.float32) / 255.0
+    print(f"wrote {path.relative_to(ROOT)} ({image.size[0]}x{image.size[1]}, "
+          f"{path.stat().st_size} B, mean rgb=({rgb[..., 0].mean():.3f}, "
+          f"{rgb[..., 1].mean():.3f}, {rgb[..., 2].mean():.3f}), "
+          f"mean alpha={alpha.mean():.3f}, alpha range=[{alpha.min():.2f}, "
+          f"{alpha.max():.2f}])")
+
+
+def generate_3d_assets(preview_dir: Path | None = None) -> None:
+    """Writes the round-27 3D cloud noise volumes and 2D weather/curl maps."""
+    shape = _shape_volume(SHAPE_3D_RESOLUTION)
+    shape_image = _save_volume_atlas(shape)
+    _write_rgba(OUT_DIR / "clouds_shape3d.png", np.asarray(shape_image))
+    detail = _detail_volume(DETAIL_3D_RESOLUTION)
+    detail_image = _save_volume_atlas(detail)
+    _write_rgba(OUT_DIR / "clouds_detail3d.png", np.asarray(detail_image))
+    _write_rgba(OUT_DIR / "clouds_weather.png", _weather_map(WEATHER_MAP_RESOLUTION))
+    _write_rgba(OUT_DIR / "clouds_curl.png", _curl_map(CURL_MAP_RESOLUTION))
+    if preview_dir is not None:
+        # A quick visual reference of one shape/detail slice and the weather map.
+        shape_image.crop((0, 0, SHAPE_3D_RESOLUTION, SHAPE_3D_RESOLUTION)).save(
+            preview_dir / "preview_shape3d_slice0.png")
+        detail_image.crop((0, 0, DETAIL_3D_RESOLUTION, DETAIL_3D_RESOLUTION)).save(
+            preview_dir / "preview_detail3d_slice0.png")
+        Image.fromarray(_weather_map(WEATHER_MAP_RESOLUTION), "RGBA").save(
+            preview_dir / "preview_weather.png")
+        Image.fromarray(_curl_map(CURL_MAP_RESOLUTION), "RGBA").save(
+            preview_dir / "preview_curl.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", default="", help="optional directory for preview PNGs")
+    parser.add_argument("--skip-legacy", action="store_true",
+                        help="only regenerate the round-27 3D noise / weather / curl assets")
     args = parser.parse_args()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     preview_dir = Path(args.preview) if args.preview else None
     if preview_dir:
         preview_dir.mkdir(parents=True, exist_ok=True)
+    generate_3d_assets(preview_dir)
+    if args.skip_legacy:
+        return
     for filename, builder in CLOUDS.items():
         image = builder()
         out_path = OUT_DIR / filename

@@ -34,15 +34,20 @@ import java.io.IOException;
  *       {@code ShaderInstance.apply()} would otherwise overwrite our additive GL blend with
  *       normal alpha, showing the moon texture's black square.</li>
  *   <li>{@code snow:clouds} ({@code clouds.json/.vsh/.fsh}): per-pixel volumetric cloud
- *       shader on a static unit-direction dome VBO. The fragment shader intersects each
- *       screen ray with the cloud layer's 3D slab of stacked planes (default 3D mode: 5
- *       deck slices / 4 scud slices across the slab thickness with a bell-shaped alpha
- *       profile and per-slice shading; 2D mode: one flat plane), computes world-anchored
- *       cloud UVs per fragment (no coarse polygon UV projection) and applies the horizon haze
- *       fade. Its JSON declares the SAME normal alpha blend state
- *       (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) because {@code ShaderInstance.apply()} enforces a
- *       shader's JSON blend on every draw - a missing blend block would disable blending and
- *       paint the cloud dome as an opaque wall.</li>
+ *       shader on a static unit-direction dome VBO. Default 3D mode (round 27) raymarches a
+ *       continuous sky-wide cloud field driven by 3D Perlin-Worley shape and Alligator detail
+ *       noise volumes, a 2D weather map and curl turbulence (Cloudscape / Nubis recipes): up
+ *       to {@link com.snow.core.CloudVolume#VOLUME_STEPS} primary samples, up to
+ *       {@link com.snow.core.CloudVolume#LIGHT_STEPS} light samples toward the sun,
+ *       multi-scatter Beer, dual-lobe Henyey-Greenstein phase, powder and crease shading,
+ *       with horizon haze merged into the same pass. The 2D branch ({@code Volume3D < 0.5})
+ *       keeps the accepted flat multi-altitude sheets. JSON declares the two 2D samplers
+ *       ({@code Sampler0} weather/sheet, {@code Sampler1} curl); the two {@code sampler3D}
+ *       uniforms are bound manually by {@link CloudNoiseTextures} because
+ *       {@code ShaderInstance.apply()} only binds {@code GL_TEXTURE_2D}. Its JSON declares
+ *       the normal alpha blend state (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) because
+ *       {@code ShaderInstance.apply()} enforces a shader's JSON blend on every draw - a
+ *       missing blend block would disable blending and paint the cloud dome as an opaque wall.</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = Constants.MODID, value = Dist.CLIENT,

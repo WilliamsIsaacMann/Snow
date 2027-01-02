@@ -7,6 +7,7 @@ modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
 authors="${mod_authors}"
+credits="Volumetric cloud model adapted from Cloudscape (MIT, (c) 2026 Michael Cook) and Sebastian Lague's Clouds (MIT, (c) 2019 Sebastian Lague) - see THIRD_PARTY_NOTICES.md"
 description='''${mod_description}'''
 
 [[dependencies.snow]]
